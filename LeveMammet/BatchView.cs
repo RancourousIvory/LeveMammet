@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
@@ -8,20 +9,57 @@ using Dalamud.Interface.Utility;
 
 namespace LeveMammet;
 
-/// <summary>Draws today's batch; shared by the widget (compact) and the Today tab (with gil).</summary>
-public static class BatchView
+/// <summary>
+/// Draws today's batch; the widget has a compact one and the Today tab a detailed one (with gil). Drawing happens every
+/// frame but the batch is only rebuilt about once a second, so the text is put together once per batch and kept.
+/// </summary>
+public sealed class BatchView(Plugin plugin, bool detailed)
 {
-    public static void Draw(Plugin plugin, Batch batch, bool detailed)
+    private sealed record GroupText(LeveInfo Anchor, string Label, string FlagTooltip, List<RowText> Rows);
+
+    private sealed class RowText
     {
-        var scale = ImGuiHelpers.GlobalScale;
+        public required BatchRow Row { get; init; }
+        public required string Title { get; init; }
+
+        /// <summary>"×3", or "" for a single turn at the leve.</summary>
+        public string Times { get; init; } = "";
+        public string Item { get; init; } = "";
+        public string Count { get; init; } = "";
+        public string Gross { get; init; } = "";
+        public string Net { get; init; } = "";
+        public bool Loss { get; init; }
+
+        /// <summary>Built the first time the row is hovered.</summary>
+        public string? Tooltip { get; set; }
+    }
+
+    /// <summary>One buy, craft or catch line. Clicking it flags <paramref name="Flag"/> when there is one.</summary>
+    private sealed record Line(string Tag, string Text, string Tooltip, VendorSpot? Flag = null);
+
+    private Batch? builtFor;
+    private List<CraftStep>? builtSteps;
+    private List<GroupText> groups = new();
+    private List<Line> shopping = new();
+    private List<Line> ingredients = new();
+    private string craftFirst = "";
+    private string held = "";
+    private string heldTooltip = "";
+    private string footer = "";
+
+    public void Draw(Batch batch)
+    {
         if (batch.IsEmpty)
         {
             if (batch.Note.Length > 0)
                 ImGui.TextColored(Widget.Grey, batch.Note);
             return;
         }
+        if (!ReferenceEquals(batch, builtFor) || !ReferenceEquals(plugin.BatchSteps, builtSteps))
+            Build(batch, plugin.BatchSteps);
 
-        foreach (var g in batch.Groups)
+        var scale = ImGuiHelpers.GlobalScale;
+        foreach (var g in groups)
         {
             ImGui.PushID(g.Label);
             if (g.Anchor.HasLocation)
@@ -29,144 +67,206 @@ public static class BatchView
                 if (ImGuiComponents.IconButton(FontAwesomeIcon.Flag))
                     plugin.FlagLevemete(g.Anchor);
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip($"Flag {g.Anchor.Levemete} on the map");
+                    ImGui.SetTooltip(g.FlagTooltip);
                 ImGui.SameLine();
             }
             ImGui.TextUnformatted(g.Label);
 
             foreach (var r in g.Rows)
             {
-                ImGui.PushID((int)r.Leve.Id);
+                ImGui.PushID((int)r.Row.Leve.Id);
                 ImGui.Indent(10 * scale);
-                var held = r.State == RowState.InJournal;
-                ImGui.TextColored(held ? Widget.Amber : Widget.Grey, "●");
+                ImGui.TextColored(r.Row.State == RowState.InJournal ? Widget.Amber : Widget.Grey, "●");
                 ImGui.SameLine();
-                ImGui.TextUnformatted($"Lv {r.Leve.Level,3}  {r.Leve.Name}{(r.Leve.Large ? " (L)" : "")}");
+                ImGui.TextUnformatted(r.Title);
                 ImGui.SameLine(detailed ? 360 * scale : 280 * scale);
                 DrawItem(r);
-                if (detailed && r.Plan != null)
+                if (r.Gross.Length > 0)
                 {
                     ImGui.SameLine(560 * scale);
-                    ImGui.TextColored(Widget.Grey, $"{Fmt.N((r.Plan.Gross ?? 0) * r.Times)} gil");
+                    ImGui.TextColored(Widget.Grey, r.Gross);
                     ImGui.SameLine(650 * scale);
-                    var net = (r.Plan.Net ?? 0) * r.Times;
-                    ImGui.TextColored(net >= 0 ? Widget.Green : Widget.Red, $"net {(net >= 0 ? "+" : "−")}{Fmt.N(Math.Abs(net))}");
+                    ImGui.TextColored(r.Loss ? Widget.Red : Widget.Green, r.Net);
                 }
                 ImGui.Unindent(10 * scale);
-                RowTooltip(plugin, r);
+                DrawRowTooltip(r);
                 ImGui.PopID();
             }
             ImGui.PopID();
         }
 
-        if (batch.Shopping.Count > 0 && (detailed || plugin.Config.WidgetShowShopping))
+        var showShopping = detailed || plugin.Config.WidgetShowShopping;
+        if (shopping.Count > 0 && showShopping)
         {
             ImGui.Spacing();
-            foreach (var s in batch.Shopping)
-            {
-                var what = $"{s.Short}× {(s.Hq ? "HQ " : "")}{s.Item}";
-                switch (s.Action)
-                {
-                    case ItemAction.Buy when s.FromVendor:
-                        ImGui.TextColored(Widget.Amber, "Vendor");
-                        ImGui.SameLine();
-                        var spots = plugin.Vendors?.For(s.ItemId) ?? [];
-                        ImGui.TextUnformatted(what + (s.UnitCost is { } vu ? $"  {Fmt.N(vu)} each" : "") +
-                                              (spots.Count > 0 ? $" · {spots[0].Npc}" + (spots[0].HasLocation ? $", {spots[0].Place}" : "") : ""));
-                        if (ImGui.IsItemHovered())
-                            ImGui.SetTooltip(spots.Count == 0 ? "Sold by an NPC vendor for less than the market (vendors sell NQ)."
-                                : "Sold by an NPC vendor for less than the market (vendors sell NQ):\n" + string.Join("\n", spots.Take(8)) +
-                                  (spots.Count > 8 ? $"\n... and {spots.Count - 8} more" : "") + (spots[0].HasLocation ? "\n\nClick to flag the first on the map." : ""));
-                        if (spots.Count > 0 && spots[0].HasLocation && ImGui.IsItemClicked())
-                            plugin.FlagVendor(spots[0]);
-                        break;
-                    case ItemAction.Buy:
-                        ImGui.TextColored(Widget.Amber, "Buy");
-                        ImGui.SameLine();
-                        ImGui.TextUnformatted(what + (s.UnitCost is { } u ? $"  ≈ {Fmt.N(u)} each" : "") + Where(plugin, s.World, s.HomeCost) + Listed(s.Uploaded)
-                                              + (s.VendorPrice is { } vp ? $" · vendor {Fmt.N(vp)}" : ""));
-                        break;
-                    case ItemAction.Craft:
-                        ImGui.TextColored(Widget.Amber, "Craft");
-                        ImGui.SameLine();
-                        ImGui.TextUnformatted(what + (s.UnitCost is { } cu ? $"  ≈ {Fmt.N(cu)} each in ingredients" : "")
-                                              + (s.BuyUnitCost is { } bu ? $" · buying {Fmt.N(bu)}" : ""));
-                        break;
-                    default:
-                        ImGui.TextColored(Widget.Amber, "Catch");
-                        ImGui.SameLine();
-                        ImGui.TextUnformatted(what);
-                        break;
-                }
-                if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(PriceNote(plugin));
-            }
+            foreach (var l in shopping)
+                DrawLine(l);
         }
-
-        if (plugin.BatchSteps.Count > 0 && (detailed || plugin.Config.WidgetShowShopping))
-            DrawIngredients(plugin);
+        if (builtSteps is { Count: > 0 } && showShopping)
+            DrawIngredients();
 
         if (detailed)
         {
             ImGui.Spacing();
-            ImGui.TextColored(Widget.Grey,
-                $"Batch: {Fmt.N(batch.Gross)} gil toward Payroll, net {Fmt.N(batch.Net)} after buying items. {PriceNote(plugin)}");
+            ImGui.TextColored(Widget.Grey, footer);
         }
+    }
+
+    /// <summary>"HQ ×3  1/3", "craft it", "×6 repeats", or nothing for leves without an item.</summary>
+    private static void DrawItem(RowText r)
+    {
+        if (r.Times.Length > 0)
+        {
+            ImGui.TextColored(Widget.Grey, r.Times);
+            ImGui.SameLine();
+        }
+        if (r.Item.Length > 0)
+            ImGui.TextColored(Widget.Grey, r.Item);
+        if (r.Count.Length > 0)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(r.Row.Short ? Widget.Amber : Widget.Green, r.Count);
+        }
+    }
+
+    private void DrawLine(Line l)
+    {
+        ImGui.TextColored(Widget.Amber, l.Tag);
+        ImGui.SameLine();
+        ImGui.TextUnformatted(l.Text);
+        if (l.Flag is { } spot && ImGui.IsItemClicked())
+            plugin.FlagVendor(spot);
+        if (l.Tooltip.Length > 0 && ImGui.IsItemHovered())
+            ImGui.SetTooltip(l.Tooltip);
     }
 
     /// <summary>
     /// What the crafted turn-ins take, for every crafted line together: ingredients to buy (market or vendor),
     /// intermediates to craft first, and what comes out of your bags (free).
     /// </summary>
-    private static void DrawIngredients(Plugin plugin)
+    private void DrawIngredients()
     {
-        var steps = plugin.BatchSteps.Where(s => s.Depth > 0).ToList();
         ImGui.TextColored(Widget.Grey, "For crafting:");
         ImGui.Indent(10 * ImGuiHelpers.GlobalScale);
-        foreach (var g in steps.Where(s => s.How is "market" or "vendor").GroupBy(s => (s.Item, s.How)).OrderBy(g => g.Key.How))
-        {
-            var qty = g.Sum(s => s.Qty);
-            var unit = g.Sum(s => s.Cost) / Math.Max(qty, 1);
-            var name = plugin.Recipes.Name(g.Key.Item);
-            if (g.Key.How == "vendor")
-            {
-                ImGui.TextColored(Widget.Amber, "Vendor");
-                ImGui.SameLine();
-                var spots = plugin.Vendors?.For(g.Key.Item) ?? [];
-                ImGui.TextUnformatted($"{qty}× {name}  {Fmt.N((int)Math.Round(unit))} each" +
-                                      (spots.Count > 0 ? $" · {spots[0].Npc}" + (spots[0].HasLocation ? $", {spots[0].Place}" : "") : ""));
-                if (spots.Count > 0 && spots[0].HasLocation && ImGui.IsItemClicked())
-                    plugin.FlagVendor(spots[0]);
-                if (ImGui.IsItemHovered() && spots.Count > 0)
-                    ImGui.SetTooltip(string.Join("\n", spots.Take(8)) + (spots[0].HasLocation ? "\n\nClick to flag the first on the map." : ""));
-            }
-            else
-            {
-                ImGui.TextColored(Widget.Amber, "Buy");
-                ImGui.SameLine();
-                var world = g.Select(s => s.World).FirstOrDefault(w => w != null);
-                ImGui.TextUnformatted($"{qty}× {name}  ≈ {Fmt.N((int)Math.Round(unit))} each" + (world != null ? $" on {world}" : ""));
-            }
-        }
-        var inter = steps.Where(s => s.How == "craft").GroupBy(s => s.Item).ToList();
-        if (inter.Count > 0)
+        foreach (var l in ingredients)
+            DrawLine(l);
+        if (craftFirst.Length > 0)
         {
             ImGui.TextColored(Widget.Amber, "Craft first");
             ImGui.SameLine();
-            ImGui.TextUnformatted(string.Join(", ", inter.Select(g => $"{g.Sum(s => s.Qty)}× {plugin.Recipes.Name(g.Key)}")));
+            ImGui.TextUnformatted(craftFirst);
         }
-        var held = steps.Where(s => s.How == "held").GroupBy(s => s.Item).Select(g => (Name: plugin.Recipes.Name(g.Key), Qty: g.Sum(s => s.Qty))).ToList();
-        if (held.Count > 0)
+        if (held.Length > 0)
         {
-            ImGui.TextColored(Widget.Grey, $"From what you hold (free): {held.Sum(h => h.Qty)} items, {held.Count} kinds");
+            ImGui.TextColored(Widget.Grey, held);
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip(string.Join("\n", held.OrderBy(h => h.Name).Select(h => $"{h.Qty}× {h.Name}")));
+                ImGui.SetTooltip(heldTooltip);
         }
         ImGui.Unindent(10 * ImGuiHelpers.GlobalScale);
     }
 
+    // ---------------------------------------------------------------- text
+
+    private void Build(Batch batch, List<CraftStep> steps)
+    {
+        builtFor = batch;
+        builtSteps = steps;
+        groups = batch.Groups.Select(g => new GroupText(g.Anchor, g.Label, $"Flag {g.Anchor.Levemete} on the map",
+            g.Rows.Select(BuildRow).ToList())).ToList();
+        var note = PriceNote(plugin);
+        shopping = batch.Shopping.Select(s => BuildShopping(s, note)).ToList();
+        BuildIngredients(steps);
+        footer = detailed ? $"Batch: {Fmt.N(batch.Gross)} gil toward Payroll, net {Fmt.N(batch.Net)} after buying items. {note}" : "";
+    }
+
+    private RowText BuildRow(BatchRow r)
+    {
+        var p = r.Plan;
+        string item = "", count = "", gross = "", net = "";
+        var loss = false;
+        if (p is { HasItem: true })
+        {
+            item = (r.Leve.ClassJobId != 0 ? LeveData.Abbr(r.Leve.ClassJobId) + " " : "") + $"{(p.Hq ? "HQ" : "NQ")} ×{r.Need}" + (p.CraftIt ? " craft" : "");
+            count = $"{Math.Min(r.Have, r.Need)}/{r.Need}";
+        }
+        else if (p == null && r.Leve.Kind == LeveKind.Trade)
+            item = "not in plan";
+        if (detailed && p != null)
+        {
+            var n = (p.Net ?? 0) * r.Times;
+            loss = n < 0;
+            gross = $"{Fmt.N((p.Gross ?? 0) * r.Times)} gil";
+            net = $"net {(loss ? "−" : "+")}{Fmt.N(Math.Abs(n))}";
+        }
+        return new RowText
+        {
+            Row = r, Title = $"Lv {r.Leve.Level,3}  {r.Leve.Name}{(r.Leve.Large ? " (L)" : "")}",
+            Times = r.Times > 1 ? $"×{r.Times}" : "", Item = item, Count = count, Gross = gross, Net = net, Loss = loss,
+        };
+    }
+
+    private Line BuildShopping(ShoppingLine s, string note)
+    {
+        var what = $"{s.Short}× {(s.Hq ? "HQ " : "")}{s.Item}";
+        switch (s.Action)
+        {
+            case ItemAction.Buy when s.FromVendor:
+                var spots = plugin.Vendors?.For(s.ItemId) ?? [];
+                const string cheaper = "Sold by an NPC vendor for less than the market (vendors sell NQ)";
+                return new Line("Vendor", what + (s.UnitCost is { } vu ? $"  {Fmt.N(vu)} each" : "") + FirstSpot(spots),
+                    (spots.Count == 0 ? cheaper + "." : $"{cheaper}:\n{SpotList(spots)}") + "\n\n" + note, FlagFor(spots));
+            case ItemAction.Buy:
+                return new Line("Buy", what + (s.UnitCost is { } u ? $"  ≈ {Fmt.N(u)} each" : "") + Where(s.World, s.HomeCost) + Listed(s.Uploaded)
+                                       + (s.VendorPrice is { } vp ? $" · vendor {Fmt.N(vp)}" : ""), note);
+            case ItemAction.Craft:
+                return new Line("Craft", what + (s.UnitCost is { } cu ? $"  ≈ {Fmt.N(cu)} each in ingredients" : "")
+                                         + (s.BuyUnitCost is { } bu ? $" · buying {Fmt.N(bu)}" : ""), note);
+            default:
+                return new Line("Catch", what, note);
+        }
+    }
+
+    private void BuildIngredients(List<CraftStep> all)
+    {
+        ingredients = new();
+        var steps = all.Where(s => s.Depth > 0).ToList();
+        foreach (var g in steps.Where(s => s.How is "market" or "vendor").GroupBy(s => (s.Item, s.How)).OrderBy(g => g.Key.How))
+        {
+            var qty = g.Sum(s => s.Qty);
+            var unit = Fmt.N((int)Math.Round(g.Sum(s => s.Cost) / Math.Max(qty, 1)));
+            var name = plugin.Recipes.Name(g.Key.Item);
+            if (g.Key.How == "vendor")
+            {
+                var spots = plugin.Vendors?.For(g.Key.Item) ?? [];
+                ingredients.Add(new Line("Vendor", $"{qty}× {name}  {unit} each" + FirstSpot(spots),
+                    spots.Count > 0 ? SpotList(spots) : "", FlagFor(spots)));
+            }
+            else
+            {
+                var world = g.Select(s => s.World).FirstOrDefault(w => w != null);
+                ingredients.Add(new Line("Buy", $"{qty}× {name}  ≈ {unit} each" + (world != null ? $" on {world}" : ""), ""));
+            }
+        }
+        craftFirst = string.Join(", ", steps.Where(s => s.How == "craft").GroupBy(s => s.Item)
+            .Select(g => $"{g.Sum(s => s.Qty)}× {plugin.Recipes.Name(g.Key)}"));
+        var free = steps.Where(s => s.How == "held").GroupBy(s => s.Item)
+            .Select(g => (Name: plugin.Recipes.Name(g.Key), Qty: g.Sum(s => s.Qty))).ToList();
+        held = free.Count > 0 ? $"From what you hold (free): {free.Sum(h => h.Qty)} items, {free.Count} kinds" : "";
+        heldTooltip = string.Join("\n", free.OrderBy(h => h.Name).Select(h => $"{h.Qty}× {h.Name}"));
+    }
+
+    private static string FirstSpot(IReadOnlyList<VendorSpot> spots) =>
+        spots.Count > 0 ? $" · {spots[0].Npc}" + (spots[0].HasLocation ? $", {spots[0].Place}" : "") : "";
+
+    private static string SpotList(IReadOnlyList<VendorSpot> spots) =>
+        string.Join("\n", spots.Take(8)) + (spots.Count > 8 ? $"\n... and {spots.Count - 8} more" : "")
+        + (spots[0].HasLocation ? "\n\nClick to flag the first on the map." : "");
+
+    private static VendorSpot? FlagFor(IReadOnlyList<VendorSpot> spots) =>
+        spots.Count > 0 && spots[0].HasLocation ? spots[0] : null;
+
     /// <summary>" on Jenova · Siren 1,200": where the cheapest listing is, and your home world's price.</summary>
-    private static string Where(Plugin plugin, string? world, int? homeCost)
+    private string Where(string? world, int? homeCost)
     {
         var home = plugin.Plan.Doc?.Meta.Home ?? "";
         var s = string.IsNullOrEmpty(world) ? "" : $" on {world}";
@@ -175,36 +275,20 @@ public static class BatchView
         return s;
     }
 
-    /// <summary>"HQ ×3  1/3", "craft it", "×6 repeats", or nothing for leves without an item.</summary>
-    private static void DrawItem(BatchRow r)
+    private void DrawRowTooltip(RowText row)
     {
-        var p = r.Plan;
-        if (r.Times > 1)
-        {
-            ImGui.TextColored(Widget.Grey, $"×{r.Times}");
-            ImGui.SameLine();
-        }
-        if (p is not { HasItem: true })
-        {
-            if (p == null && r.Leve.Kind == LeveKind.Trade)
-                ImGui.TextColored(Widget.Grey, "not in plan");
-            return;
-        }
-        var label = (r.Leve.ClassJobId != 0 ? LeveData.Abbr(r.Leve.ClassJobId) + " " : "") + $"{(p.Hq ? "HQ" : "NQ")} ×{r.Need}";
-        if (p.CraftIt)
-            label += " craft";
-        ImGui.TextColored(Widget.Grey, label);
-        ImGui.SameLine();
-        ImGui.TextColored(r.Short ? Widget.Amber : Widget.Green, $"{Math.Min(r.Have, r.Need)}/{r.Need}");
-    }
-
-    private static void RowTooltip(Plugin plugin, BatchRow r)
-    {
-        var min = ImGui.GetItemRectMin() with { X = ImGui.GetWindowPos().X };
-        var max = ImGui.GetItemRectMax() with { X = ImGui.GetWindowPos().X + ImGui.GetWindowWidth() };
+        var left = ImGui.GetWindowPos().X;
+        var min = ImGui.GetItemRectMin() with { X = left };
+        var max = ImGui.GetItemRectMax() with { X = left + ImGui.GetWindowWidth() };
         if (!ImGui.IsMouseHoveringRect(min, max) || ImGui.IsAnyItemHovered())
             return;
+        ImGui.SetTooltip(row.Tooltip ??= RowTooltip(row.Row));
+        if (ImGui.IsMouseClicked(ImGuiMouseButton.Right))
+            plugin.ToggleSkip(row.Row.Leve.Id);
+    }
 
+    private string RowTooltip(BatchRow r)
+    {
         var l = r.Leve;
         var who = l.ClassJobId != 0 ? plugin.Data.ClassName(l.ClassJobId) : l.GrandCompany != 0 ? LeveData.GcNames[l.GrandCompany] : "Battlecraft";
         var text = $"{l.Name}\n{who} Lv {l.Level} · {(l.GiverKnown ? "from " : "hand in to ")}{l.Levemete}, {l.Place} ({l.X:0.0}, {l.Y:0.0})"
@@ -224,7 +308,7 @@ public static class BatchView
                     text += $"\nNPC vendor {Fmt.N(vu)} each (cheaper than the market)" +
                             (plugin.Vendors?.For(p.ItemId ?? 0) is { Count: > 0 } sp ? $": {sp[0]}" + (sp.Count > 1 ? $" and {sp.Count - 1} more" : "") : "");
                 else if (p.UnitCost is { } u)
-                    text += $"\nMarket ≈ {Fmt.N(u)} each" + Where(plugin, p.BuyWorld, p.HomeUnitCost) + (p.Velocity is { } v ? $", {v:0.#} sold a day" : "") + Listed(p.Uploaded)
+                    text += $"\nMarket ≈ {Fmt.N(u)} each" + Where(p.BuyWorld, p.HomeUnitCost) + (p.Velocity is { } v ? $", {v:0.#} sold a day" : "") + Listed(p.Uploaded)
                             + (p.VendorPrice is { } vp ? $"\nAn NPC vendor sells it NQ for {Fmt.N(vp)}" : "");
                 if (!p.Crafted && p.CraftUnitCost is { } ccu)
                     text += $"\nCrafting it: ≈ {Fmt.N(ccu)} each in ingredients (buying is cheaper)";
@@ -236,9 +320,7 @@ public static class BatchView
                 text += $"\nPayroll gil {Fmt.N(g)}, net {Fmt.N(n)}" + (r.Times > 1 ? " per allowance" : "");
         }
         text += "\n\nRight-click: skip until the next allowances";
-        ImGui.SetTooltip(text);
-        if (ImGui.IsMouseClicked(ImGuiMouseButton.Right))
-            plugin.ToggleSkip(l.Id);
+        return text;
     }
 
     public static string PriceNote(Plugin plugin)

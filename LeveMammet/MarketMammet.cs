@@ -43,9 +43,10 @@ public sealed class MarketMammet : IDisposable
     /// <param name="items">Every priced item (tradecraft turn-ins), on the data center and the home world.</param>
     /// <param name="dcOnly">Priced on the data center only: crafting ingredients.</param>
     /// <param name="force">Refresh now: every item counts as stale and back-off is ignored.</param>
-    /// <param name="busy">The game condition that holds a refresh back (combat, a duty ...), or "".</param>
-    public void Tick(Configuration config, PlanFile plan, IReadOnlyCollection<uint> items, IReadOnlyCollection<uint> dcOnly, IReadOnlySet<uint> hot, string busy,
-        DateTime now, bool force = false)
+    /// <param name="hotItems">Items with the shorter age limit; only asked for when a check is due, not on every call.</param>
+    /// <param name="gameBusy">The game condition that holds a refresh back (combat, a duty ...), or "".</param>
+    public void Tick(Configuration config, PlanFile plan, IReadOnlyCollection<uint> items, IReadOnlyCollection<uint> dcOnly,
+        Func<IReadOnlySet<uint>> hotItems, Func<string> gameBusy, DateTime now, bool force = false)
     {
         bool moved;
         lock (Store)
@@ -60,6 +61,7 @@ public sealed class MarketMammet : IDisposable
         if (!force && now < nextCheck)
             return;
         nextCheck = now.AddSeconds(30);
+        var hot = hotItems();
         if (plan.Doc != null)
             Age = PriceAge.Check(plan.Doc.Rows, hot, DateTimeOffset.UtcNow, config.PriceMaxAgeDays, config.PriceHotHours);
         Waiting = "";
@@ -79,7 +81,7 @@ public sealed class MarketMammet : IDisposable
             Waiting = $"next try {notBefore.ToLocalTime():HH:mm}";
             return;
         }
-        if (busy.Length > 0 && !force)
+        if (!force && gameBusy() is { Length: > 0 } busy)
         {
             Waiting = $"waiting until you're out of combat or a duty ({busy})";
             if (!loggedWait)

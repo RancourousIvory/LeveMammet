@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Dalamud.Plugin.Ipc;
 using FFXIVClientStructs.FFXIV.Client.Game;
 
 namespace LeveMammet;
@@ -97,9 +98,9 @@ public sealed unsafe class Holdings
             foreach (var i in watched)
                 queue.Enqueue(i);
         }
-        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
         var allagan = Allagan();  // once per frame, not once per item
-        for (var n = 0; n < PerFrame && queue.Count > 0 && watch.Elapsed.TotalMilliseconds < FrameBudgetMs; n++)
+        for (var n = 0; n < PerFrame && queue.Count > 0 && System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds < FrameBudgetMs; n++)
         {
             var item = queue.Dequeue();
             var h = Read(item, allagan);
@@ -119,6 +120,14 @@ public sealed unsafe class Holdings
     /// <summary>The per-frame part of an Allagan Tools read: is it up, and which ids are your retainers. Null without it.</summary>
     private sealed record AllaganContext(HashSet<ulong> Retainers, ulong Me);
 
+    // Kept rather than looked up for every item: a subscriber is only a name, so it stays good when Allagan Tools reloads.
+    private readonly ICallGateSubscriber<bool> isInitialized =
+        Plugin.PluginInterface.GetIpcSubscriber<bool>("AllaganTools.IsInitialized");
+    private readonly ICallGateSubscriber<bool, HashSet<ulong>> ownedByActive =
+        Plugin.PluginInterface.GetIpcSubscriber<bool, HashSet<ulong>>("AllaganTools.GetCharactersOwnedByActive");
+    private readonly ICallGateSubscriber<uint, bool, uint[], bool, Dictionary<ulong, uint>> countsByCharacter =
+        Plugin.PluginInterface.GetIpcSubscriber<uint, bool, uint[], bool, Dictionary<ulong, uint>>("AllaganTools.GetItemCountsByCharacter");
+
     private AllaganContext? Allagan()
     {
         // A missing plugin makes every call throw, so don't ask again each frame.
@@ -126,11 +135,9 @@ public sealed unsafe class Holdings
             return null;
         try
         {
-            var pi = Plugin.PluginInterface;
-            if (!pi.GetIpcSubscriber<bool>("AllaganTools.IsInitialized").InvokeFunc())
+            if (!isInitialized.InvokeFunc())
                 return null;
-            var retainerIds = pi.GetIpcSubscriber<bool, HashSet<ulong>>("AllaganTools.GetCharactersOwnedByActive").InvokeFunc(false);
-            return new AllaganContext(retainerIds, Plugin.PlayerState.ContentId);
+            return new AllaganContext(ownedByActive.InvokeFunc(false), Plugin.PlayerState.ContentId);
         }
         catch (Exception e)
         {
@@ -155,11 +162,12 @@ public sealed unsafe class Holdings
     {
         try
         {
-            var byOwner = Plugin.PluginInterface.GetIpcSubscriber<uint, bool, uint[], bool, Dictionary<ulong, uint>>("AllaganTools.GetItemCountsByCharacter");
             int Mine(uint[] categories) =>
-                (int)byOwner.InvokeFunc(item, true, categories, false).Where(kv => kv.Key == ctx.Me).Sum(kv => kv.Value);
-            var retainers = (int)byOwner.InvokeFunc(item, false, RetainerCategories, false)
-                .Where(kv => ctx.Retainers.Contains(kv.Key)).Sum(kv => kv.Value);
+                (int)countsByCharacter.InvokeFunc(item, true, categories, false).GetValueOrDefault(ctx.Me);
+            var retainers = 0;
+            foreach (var (owner, count) in countsByCharacter.InvokeFunc(item, false, RetainerCategories, false))
+                if (ctx.Retainers.Contains(owner))
+                    retainers += (int)count;
             Source = "Allagan Tools";
             return new Holding(Mine(BagCategories), Mine(SaddleCategories), retainers);
         }

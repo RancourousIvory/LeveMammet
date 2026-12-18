@@ -46,6 +46,9 @@ public sealed unsafe class GameState
     public int CombatLevel { get; private set; }
     public Dictionary<uint, int> ClassLevels { get; } = new();
 
+    /// <summary>Goes up when the done set, levels, Grand Company or open hubs change: everything the phases depend on.</summary>
+    public int Version { get; private set; }
+
     /// <summary>Raised when the done set changes (a leve was finished, or the first read after login).</summary>
     public event Action? DoneChanged;
 
@@ -108,16 +111,24 @@ public sealed unsafe class GameState
             if (w.LeveId != 0)
                 Journal.Add(w.LeveId);
 
+        var before = (GrandCompany, CombatLevel);
+        var levelled = false;
         GrandCompany = ps->GrandCompany;
         var levels = ps->ClassJobLevels.ToArray();
         int Level(uint cj) =>
             data.ExpArrayIndex.TryGetValue(cj, out var i) && i >= 0 && i < levels.Length ? levels[i] : 0;
         foreach (var cj in LeveData.Crafters.Concat(LeveData.Gatherers))
-            ClassLevels[cj] = Level(cj);
+        {
+            var level = Level(cj);
+            levelled |= ClassLevels.GetValueOrDefault(cj, -1) != level;
+            ClassLevels[cj] = level;
+        }
         CombatLevel = data.CombatClassJobs.Select(Level).DefaultIfEmpty(0).Max();
 
         Valid = true;
         ReadUtc = nowUtc;
+        if (changed || levelled || before != (GrandCompany, CombatLevel))
+            Version++;
         if (changed)
             DoneChanged?.Invoke();
     }

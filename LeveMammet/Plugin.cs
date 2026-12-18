@@ -55,7 +55,11 @@ public sealed class Plugin : IDalamudPlugin
     /// <summary>Item id → NPC vendor price, for items in any gil shop (null until read).</summary>
     private Dictionary<uint, int>? vendorPrices;
 
-    private string scoredFor = "";
+    /// <summary>What a scoring depends on besides the prices; leves are scored again when this changes.</summary>
+    private readonly record struct ScoreKey(string DataCenter, string HomeWorld, bool Valid, int HubsDone, long HubSum,
+        int CrafterLevels, int HoldingsVersion, bool Counted);
+
+    private ScoreKey scoredFor;
     private bool refreshNow;
 
     /// <summary>Where-used index for unfinished tradecraft leves (null until logged in).</summary>
@@ -192,14 +196,18 @@ public sealed class Plugin : IDalamudPlugin
         Allagan.Tick();  // first: an update in progress must finish even if you log out
         if (!ClientState.IsLoggedIn)
         {
+            if (cleared)
+                return;
+            cleared = true;
             dtrEntry.Shown = false;
             State.Reset();
             Batch = null;
             BatchSteps = new();
             return;
         }
+        cleared = false;
 
-        var timer = new SectionTimer();
+        timer.Restart();
         if (PlayerState.ContentId is var me && me != 0 && me != holdingsFor)
         {
             holdingsFor = me;
@@ -214,7 +222,7 @@ public sealed class Plugin : IDalamudPlugin
         var now = DateTime.UtcNow;
         if ((now - lastRead).TotalSeconds < 1)
         {
-            ReportSlow(timer, now);
+            ReportSlow(now);
             return;
         }
         lastRead = now;
@@ -228,7 +236,11 @@ public sealed class Plugin : IDalamudPlugin
             if (State.Valid)
             {
                 var snap = State.Snapshot(Data);
-                Phases = LeveMammet.Phases.Compute(Data, snap);
+                if (State.Version != phasesFor)
+                {
+                    Phases = LeveMammet.Phases.Compute(Data, snap);
+                    phasesFor = State.Version;
+                }
                 Current = LeveMammet.Phases.Current(Phases, Config.PinnedPhase);
                 timer.Mark("phases");
                 UpdateMaterials(snap);
@@ -249,20 +261,27 @@ public sealed class Plugin : IDalamudPlugin
 
         UpdateBatchSteps();
         timer.Mark("batchSteps");
-        Prices.Tick(Config, Plan, PricedItems, IngredientItems, HotItems(), GameBusy(), now, refreshNow);
+        Prices.Tick(Config, Plan, PricedItems, IngredientItems, HotItems, GameBusy, now, refreshNow);
         timer.Mark("prices");
         refreshNow = false;
         UpdateDtr(now);
-        ReportSlow(timer, now);
+        ReportSlow(now);
     }
 
+    /// <summary>Logged out, and the last character's state is already cleared.</summary>
+    private bool cleared;
+
+    /// <summary>The <see cref="GameState.Version"/> the phases were computed for.</summary>
+    private int phasesFor = -1;
+
+    private readonly SectionTimer timer = new();
     private DateTime lastSlowReport = DateTime.MinValue;
 
     /// <summary>
     /// Logs which part of a slow update took the time (Dalamud's [HITCH] warning only names OnUpdate), at most once a
     /// minute. A garbage collection during the update shows as "gc" in the line.
     /// </summary>
-    private void ReportSlow(SectionTimer timer, DateTime now)
+    private void ReportSlow(DateTime now)
     {
         if (timer.TotalMs < 40 || now - lastSlowReport < TimeSpan.FromMinutes(1))
             return;
@@ -307,10 +326,18 @@ public sealed class Plugin : IDalamudPlugin
             return;
 
         var phase = Current is { } c ? $" · P{c.Number}" + (c.FocusTotal > 0 ? $" {c.FocusDone}/{c.FocusTotal}" : "") : "";
-        dtrEntry.Text = $"Leves {State.Allowances}{phase}";
-        dtrEntry.Tooltip = $"{State.Allowances}/{GameState.AllowanceCap} allowances, +3 in {Fmt.Until(now, State.NextTickUtc)}"
+        var text = $"Leves {State.Allowances}{phase}";
+        var tooltip = $"{State.Allowances}/{GameState.AllowanceCap} allowances, +3 in {Fmt.Until(now, State.NextTickUtc)}"
             + (Current is { } p ? $"\nPhase {p.Number}: {p.Title}" + (p.Focus.Length > 0 ? $"\n{p.Focus} {p.FocusDone}/{p.FocusTotal}" : "") : "");
+        // Only when it reads differently: setting either has Dalamud update the entry.
+        if (text != dtrText)
+            dtrEntry.Text = dtrText = text;
+        if (tooltip != dtrTooltip)
+            dtrEntry.Tooltip = dtrTooltip = tooltip;
     }
+
+    private string dtrText = "";
+    private string dtrTooltip = "";
 
     /// <summary>Leves skipped by hand whose skip hasn't run out.</summary>
     private void MarkMaterialsDirty() => materialsDirty = true;
@@ -369,7 +396,6 @@ public sealed class Plugin : IDalamudPlugin
     {
         if (vendorPrices == null)
             return;
-        var locked = State.Valid ? Data.Leves.Where(l => !State.IsUnlocked(l)).Select(l => l.Id).ToHashSet() : null;
         if (scoreTask is { IsCompleted: true } done)
         {
             scoreTask = null;
@@ -385,20 +411,28 @@ public sealed class Plugin : IDalamudPlugin
         }
         if (scoreTask != null)
             return;
-        // Crafting is priced with your crafter levels and what you hold (refreshed about once a minute).
-        Dictionary<uint, int>? levels = null;
+        // Checked every second, so the key is only numbers; the lists scoring takes are built once it has to run.
+        long hubs = 0;
+        var crafterLevels = 0;
         if (State.Valid)
         {
-            var snap = State.Snapshot(Data);
-            levels = LeveData.Crafters.ToDictionary(c => c, c => snap.ClassLevel(c));
+            foreach (var h in State.HubsDone)
+                hubs += h;  // the open hubs decide which leves are locked
+            var hash = new HashCode();
+            foreach (var c in LeveData.Crafters)
+                hash.Add(State.ClassLevels.GetValueOrDefault(c));
+            crafterLevels = hash.ToHashCode();
         }
-        var held = Holdings.Pass > 0 ? Holdings.Totals() : new Dictionary<uint, int>();
-        var key = $"{Config.DataCenter}|{Config.HomeWorld}|{locked?.Count}|{locked?.Sum(i => (long)i)}|" +
-                  $"{(levels == null ? "-" : string.Join(",", levels.Values))}|{Holdings.Version}|{Holdings.Pass > 0}";
+        var key = new ScoreKey(Config.DataCenter, Config.HomeWorld, State.Valid, State.Valid ? State.HubsDone.Count : 0, hubs,
+            crafterLevels, Holdings.Version, Holdings.Pass > 0);
         if (!Prices.Changed && key == scoredFor && Plan.Doc != null)
             return;
         Prices.Changed = false;
         scoredFor = key;
+        var locked = State.Valid ? Data.Leves.Where(l => !State.IsUnlocked(l)).Select(l => l.Id).ToHashSet() : null;
+        // Crafting is priced with your crafter levels and what you hold (refreshed about once a minute).
+        var levels = State.Valid ? LeveData.Crafters.ToDictionary(c => c, c => State.ClassLevels.GetValueOrDefault(c)) : null;
+        var held = Holdings.Pass > 0 ? Holdings.Totals() : new Dictionary<uint, int>();
         var recipes = Recipes;
         var vendors = vendorPrices;
         var (dc, home) = (Config.DataCenter, Config.HomeWorld);
@@ -516,8 +550,12 @@ public sealed class Plugin : IDalamudPlugin
                $"You hold {h.Total} ({where}). Other recipes may still use it.";
     }
 
+    private static readonly HashSet<uint> NoneSkipped = new();
+
     private HashSet<uint> SkippedNow(DateTime now)
     {
+        if (Config.Skipped.Count == 0)
+            return NoneSkipped;
         var expired = Config.Skipped.Where(s => s.Value <= now).Select(s => s.Key).ToList();
         if (expired.Count > 0)
         {
@@ -671,13 +709,25 @@ public static class Fmt
     }
 }
 
-/// <summary>Times the parts of one update; counts garbage collections that happened during it.</summary>
+/// <summary>
+/// Times the parts of one update; counts garbage collections that happened during it. One is kept and restarted every
+/// frame, so timing allocates nothing.
+/// </summary>
 internal sealed class SectionTimer
 {
-    private readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-    private readonly int gen2 = GC.CollectionCount(2), gen0 = GC.CollectionCount(0);
+    private readonly System.Diagnostics.Stopwatch watch = new();
+    private int gen2, gen0;
     private readonly List<(string Name, double Ms)> parts = new();
     private double last;
+
+    public void Restart()
+    {
+        parts.Clear();
+        last = 0;
+        gen2 = GC.CollectionCount(2);
+        gen0 = GC.CollectionCount(0);
+        watch.Restart();
+    }
 
     public double TotalMs => watch.Elapsed.TotalMilliseconds;
 

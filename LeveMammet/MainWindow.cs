@@ -12,11 +12,13 @@ namespace LeveMammet;
 public sealed class MainWindow : ThemedWindow
 {
     private readonly Plugin plugin;
+    private readonly BatchView todayView;
     private bool selectSettings;
 
     public MainWindow(Plugin plugin) : base("Leve Mammet###LeveMammetMain")
     {
         this.plugin = plugin;
+        todayView = new BatchView(plugin, detailed: true);
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(520, 360), MaximumSize = new Vector2(2000, 2000) };
         Size = new Vector2(720, 560);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -89,7 +91,13 @@ public sealed class MainWindow : ThemedWindow
 
     private bool selectCrafting;
     private CraftPlan? craftPlan;
-    private string craftKey = "";
+    private CraftKey craftKey;
+    private string craftSummary = "";
+    private string craftAbove = "";
+    private List<CraftRow> craftRows = new();
+
+    /// <summary>A line of the crafting tables as text, made when the list is rebuilt rather than every frame.</summary>
+    private sealed record CraftRow(Vector4 Colour, string Item, string Crafter, string Make, string Have, string For, string Tooltip);
     private DateTime craftBuilt;
     private string craftStatus = "";
     private string craftLeves = "";
@@ -97,15 +105,21 @@ public sealed class MainWindow : ThemedWindow
     private static readonly string[] ScopeLabels = ["Today's leves", "One crafter", "Every crafter"];
 
     /// <summary>Settings that change the list; the preview is rebuilt when they change, or every 5 s.</summary>
-    private string CraftKey(int scope)
+    private readonly record struct CraftKey(int Scope, uint Class, bool SubtractCarried, bool OnlyCraftIt, bool HqWithoutPlan,
+        int LeveCap, int Journal, DateTimeOffset? PlanBuilt, bool Intermediates);
+
+    private CraftKey KeyFor(int scope, bool intermediates)
     {
         var c = plugin.Config;
-        return $"{scope}|{c.CraftClass}|{c.CraftSubtractCarried}|{c.CraftOnlyCraftIt}|{c.CraftHqWithoutPlan}|{plugin.CraftLeveCap}|{plugin.State.Journal.Count}|{plugin.Plan.Doc?.Meta.BuiltAt}";
+        return new(scope, c.CraftClass, c.CraftSubtractCarried, c.CraftOnlyCraftIt, c.CraftHqWithoutPlan, plugin.CraftLeveCap,
+            plugin.State.Journal.Count, plugin.Plan.Doc?.Meta.BuiltAt, intermediates);
     }
+
+    private string Crafter(RecipeInfo r) => $"{plugin.Data.ClassName(r.ClassJobId)} {r.Level}";
 
     private CraftPlan CurrentCraftPlan(int scope, bool force = false)
     {
-        var key = CraftKey(scope);
+        var key = KeyFor(scope, false);
         if (force || craftPlan == null || key != craftKey || (DateTime.UtcNow - craftBuilt).TotalSeconds > 5)
         {
             craftPlan = plugin.BuildCraftPlan(scope, plugin.Config.CraftClass);
@@ -114,6 +128,17 @@ public sealed class MainWindow : ThemedWindow
             craftLeves = leves.Count == 0 ? "no leves"
                 : $"{leves.Count} leves" + (inJournal > 0 ? $" ({inJournal} in journal)" : "")
                 + (leves.Count > 0 ? $", Lv {leves.Min(l => l.Leve.Level)}–{leves.Max(l => l.Leve.Level)}" : "");
+            craftSummary = $"{craftLeves}: {craftPlan.ToMake.Count()} items, {craftPlan.Items} to make";
+            var above = craftPlan.ToMake.Where(l => l.AboveLevel).ToList();
+            craftAbove = above.Count == 0 ? "" :
+                $"{above.Count} recipes are above your crafter level: {string.Join(", ", above.Take(5).Select(l => $"{l.Item} ({Crafter(l.Recipe)})"))}";
+            craftRows = craftPlan.Lines.Select(l =>
+            {
+                var who = string.Join(", ", l.Leves);
+                return new CraftRow(l.ToMake == 0 ? Widget.Grey : l.AboveLevel ? Widget.Amber : Vector4.One, (l.Hq ? "HQ " : "") + l.Item,
+                    Crafter(l.Recipe), l.ToMake == 0 ? "—" : l.ToMake.ToString(), $"{Math.Min(l.Have, l.Needed)}/{l.Needed}",
+                    who.Length > 60 ? who[..57] + "…" : who, string.Join("\n", l.Leves));
+            }).ToList();
             craftKey = key;
             craftBuilt = DateTime.UtcNow;
         }
@@ -132,7 +157,10 @@ public sealed class MainWindow : ThemedWindow
 
     private int? pendingArtisan;
     private ArtisanPlan? artisanPlan;
-    private string artisanKey = "";
+    private CraftKey artisanKey;
+    private string artisanSummary = "";
+    private List<CraftRow> artisanRows = new();
+    private List<(Vector4 Colour, string Text)> artisanRaw = new();
     private DateTime artisanBuilt;
 
     public void RequestArtisan(int scope)
@@ -144,10 +172,16 @@ public sealed class MainWindow : ThemedWindow
 
     private ArtisanPlan CurrentArtisanPlan(int scope, bool force = false)
     {
-        var key = CraftKey(scope) + "|" + plugin.Config.ArtisanIntermediates;
+        var key = KeyFor(scope, plugin.Config.ArtisanIntermediates);
         if (force || artisanPlan == null || key != artisanKey || (DateTime.UtcNow - artisanBuilt).TotalSeconds > 5)
         {
             artisanPlan = plugin.BuildArtisanPlan(scope, plugin.Config.CraftClass);
+            artisanSummary = $"{artisanPlan.ToCraft.Count()} recipes, {artisanPlan.Crafts} crafts";
+            artisanRows = artisanPlan.Lines.Select(l => new CraftRow(l.Crafts == 0 ? Widget.Grey : l.AboveLevel ? Widget.Amber : Vector4.One,
+                (l.Final ? "" : "  ") + (l.Hq ? "HQ " : "") + l.Item, Crafter(l.Recipe),
+                l.Crafts == 0 ? "—" : l.Recipe.Yield > 1 ? $"{l.Crafts} (×{l.Recipe.Yield})" : l.Crafts.ToString(),
+                $"{Math.Min(l.Have, l.Needed)}/{l.Needed}", "", l.Final ? string.Join("\n", l.Leves) : "Ingredient")).ToList();
+            artisanRaw = artisanPlan.Raw.Select(m => (m.Have >= m.Needed ? Widget.Grey : Vector4.One, $"  {m.Item}: {m.Have}/{m.Needed}")).ToList();
             artisanKey = key;
             artisanBuilt = DateTime.UtcNow;
         }
@@ -309,9 +343,9 @@ public sealed class MainWindow : ThemedWindow
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Copies the teamcraft:// link for the desktop app.");
         ImGui.SameLine();
-        ImGui.TextColored(Widget.Grey, $"{craftLeves}: {cp.ToMake.Count()} items, {cp.Items} to make");
+        ImGui.TextColored(Widget.Grey, craftSummary);
 
-        var ap = CurrentArtisanPlan(scope);
+        CurrentArtisanPlan(scope);
         if (ImGui.Button("Copy Artisan list"))
             CopyArtisan(scope);
         if (ImGui.IsItemHovered())
@@ -322,16 +356,15 @@ public sealed class MainWindow : ThemedWindow
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Also craft the intermediates the plan crafts (ingots, lumber, flour …), deepest first,\nbecause Artisan crafts exactly the recipes listed. Ones cheaper to buy (or held) are left out.\nOff: only the turn-in items.");
         ImGui.SameLine();
-        ImGui.TextColored(Widget.Grey, $"{ap.ToCraft.Count()} recipes, {ap.Crafts} crafts");
+        ImGui.TextColored(Widget.Grey, artisanSummary);
 
         if (craftStatus.Length > 0)
             ImGui.TextColored(Widget.Green, craftStatus);
         ImGui.TextColored(Widget.Grey, "'/leve teamcraft' opens today's leves in the Teamcraft app; '/leve artisan' copies the Artisan list.");
         if (cp.NoRecipe.Count > 0)
             ImGui.TextColored(Widget.Amber, "No recipe: " + string.Join(", ", cp.NoRecipe));
-        var above = cp.ToMake.Where(l => l.AboveLevel).ToList();
-        if (above.Count > 0)
-            ImGui.TextColored(Widget.Amber, $"{above.Count} recipes are above your crafter level: {string.Join(", ", above.Take(5).Select(l => $"{l.Item} ({plugin.Data.ClassName(l.Recipe.ClassJobId)} {l.Recipe.Level})"))}");
+        if (craftAbove.Length > 0)
+            ImGui.TextColored(Widget.Amber, craftAbove);
 
         ImGui.BeginChild("craftlines", Vector2.Zero, true);
         if (ImGui.BeginTable("crafts", 5, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
@@ -342,34 +375,32 @@ public sealed class MainWindow : ThemedWindow
             ImGui.TableSetupColumn("Have / need", ImGuiTableColumnFlags.WidthFixed, 90);
             ImGui.TableSetupColumn("For", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableHeadersRow();
-            foreach (var l in cp.Lines)
+            foreach (var row in craftRows)
             {
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                var colour = l.ToMake == 0 ? Widget.Grey : l.AboveLevel ? Widget.Amber : Vector4.One;
-                ImGui.TextColored(colour, (l.Hq ? "HQ " : "") + l.Item);
+                ImGui.TextColored(row.Colour, row.Item);
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted($"{plugin.Data.ClassName(l.Recipe.ClassJobId)} {l.Recipe.Level}");
+                ImGui.TextUnformatted(row.Crafter);
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(l.ToMake == 0 ? "—" : l.ToMake.ToString());
+                ImGui.TextUnformatted(row.Make);
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted($"{Math.Min(l.Have, l.Needed)}/{l.Needed}");
+                ImGui.TextUnformatted(row.Have);
                 ImGui.TableNextColumn();
-                var who = string.Join(", ", l.Leves);
-                ImGui.TextColored(Widget.Grey, who.Length > 60 ? who[..57] + "…" : who);
+                ImGui.TextColored(Widget.Grey, row.For);
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(string.Join("\n", l.Leves));
+                    ImGui.SetTooltip(row.Tooltip);
             }
             ImGui.EndTable();
         }
 
-        if (ImGui.CollapsingHeader($"Artisan list ({ap.ToCraft.Count()} recipes, {ap.Crafts} crafts)"))
-            DrawArtisanLines(ap);
+        if (ImGui.CollapsingHeader($"Artisan list ({artisanSummary})"))
+            DrawArtisanLines();
         ImGui.EndChild();
     }
 
     /// <summary>The Artisan list in craft order (intermediates indented), and the raw materials it uses.</summary>
-    private void DrawArtisanLines(ArtisanPlan ap)
+    private void DrawArtisanLines()
     {
         if (ImGui.BeginTable("artisan", 4, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
         {
@@ -378,28 +409,27 @@ public sealed class MainWindow : ThemedWindow
             ImGui.TableSetupColumn("Crafts", ImGuiTableColumnFlags.WidthFixed, 70);
             ImGui.TableSetupColumn("Have / need", ImGuiTableColumnFlags.WidthFixed, 90);
             ImGui.TableHeadersRow();
-            foreach (var l in ap.Lines)
+            foreach (var row in artisanRows)
             {
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                var colour = l.Crafts == 0 ? Widget.Grey : l.AboveLevel ? Widget.Amber : Vector4.One;
-                ImGui.TextColored(colour, (l.Final ? "" : "  ") + (l.Hq ? "HQ " : "") + l.Item);
+                ImGui.TextColored(row.Colour, row.Item);
                 if (ImGui.IsItemHovered())
-                    ImGui.SetTooltip(l.Final ? string.Join("\n", l.Leves) : "Ingredient");
+                    ImGui.SetTooltip(row.Tooltip);
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted($"{plugin.Data.ClassName(l.Recipe.ClassJobId)} {l.Recipe.Level}");
+                ImGui.TextUnformatted(row.Crafter);
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(l.Crafts == 0 ? "—" : l.Recipe.Yield > 1 ? $"{l.Crafts} (×{l.Recipe.Yield})" : l.Crafts.ToString());
+                ImGui.TextUnformatted(row.Make);
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted($"{Math.Min(l.Have, l.Needed)}/{l.Needed}");
+                ImGui.TextUnformatted(row.Have);
             }
             ImGui.EndTable();
         }
-        if (ap.Raw.Count > 0)
+        if (artisanRaw.Count > 0)
         {
-            ImGui.TextUnformatted($"Raw materials and crystals ({ap.Raw.Count})");
-            foreach (var r in ap.Raw)
-                ImGui.TextColored(r.Have >= r.Needed ? Widget.Grey : Vector4.One, $"  {r.Item}: {r.Have}/{r.Needed}");
+            ImGui.TextUnformatted($"Raw materials and crystals ({artisanRaw.Count})");
+            foreach (var (colour, text) in artisanRaw)
+                ImGui.TextColored(colour, text);
         }
     }
 
@@ -426,7 +456,7 @@ public sealed class MainWindow : ThemedWindow
 
         if (plugin.Batch is { } batch)
         {
-            BatchView.Draw(plugin, batch, detailed: true);
+            todayView.Draw(batch);
             DrawTodayArtisan(batch);
             DrawAllaganButton();
         }
@@ -535,7 +565,25 @@ public sealed class MainWindow : ThemedWindow
 
     private string gilLine = "";
     private DateTime gilBuilt;
-    private List<(string Name, int Held)> retiredHeld = new();
+    private int retiredHeldCount;
+    private string retiredHeldText = "";
+
+    /// <summary>"Next to retire" as text, remade after each read of the game (about once a second), not every frame.</summary>
+    private sealed record RetireRow(string Material, string Held, List<(bool CanTake, string Text)> Leves);
+
+    private List<RetireRow> retireRows = new();
+    private DateTime retireRowsFor;
+
+    private List<RetireRow> RetireRows()
+    {
+        if (retireRowsFor == plugin.State.ReadUtc)
+            return retireRows;
+        retireRowsFor = plugin.State.ReadUtc;
+        var snap = plugin.State.Snapshot(plugin.Data);
+        return retireRows = plugin.MaterialSteps.Take(25).Select(s => new RetireRow(plugin.Recipes.Name(s.Material),
+            Fmt.N(plugin.Holdings.Get(s.Material).Total),
+            s.Leves.Select((l, i) => (snap.CanTake(l), $"{(i > 0 ? ", " : "")}{LeveData.Abbr(l.ClassJobId)} {l.Level} {l.Name}")).ToList())).ToList();
+    }
 
     private void DrawMaterials()
     {
@@ -579,10 +627,10 @@ public sealed class MainWindow : ThemedWindow
             ImGui.TextWrapped(gilLine);
 
         ImGui.Spacing();
-        if (ImGui.CollapsingHeader($"Held, but no leve you haven't done uses them ({retiredHeld.Count})"))
+        if (ImGui.CollapsingHeader($"Held, but no leve you haven't done uses them ({retiredHeldCount})"))
         {
             ImGui.TextColored(Widget.Grey, "Other recipes, custom deliveries or Grand Company turn-ins may still want these: check before selling.");
-            ImGui.TextWrapped(string.Join(", ", retiredHeld.Select(r => $"{r.Name} ×{r.Held}")));
+            ImGui.TextWrapped(retiredHeldText);
         }
         if (ImGui.CollapsingHeader("Next to retire", ImGuiTreeNodeFlags.DefaultOpen))
         {
@@ -591,27 +639,24 @@ public sealed class MainWindow : ThemedWindow
                 ImGui.TextColored(Widget.Grey, c.TradecraftOrder == 0 ? "The level order is chosen." : "Building the order once your holdings are counted…");
                 return;
             }
-            var snap = plugin.State.Snapshot(plugin.Data);
             if (ImGui.BeginTable("retire", 3, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
             {
                 ImGui.TableSetupColumn("Material", ImGuiTableColumnFlags.WidthFixed, 200);
                 ImGui.TableSetupColumn("You hold", ImGuiTableColumnFlags.WidthFixed, 70);
                 ImGui.TableSetupColumn("Leves (grey: you can't take it yet)");
                 ImGui.TableHeadersRow();
-                foreach (var s in plugin.MaterialSteps.Take(25))
+                foreach (var row in RetireRows())
                 {
                     ImGui.TableNextRow();
                     ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(plugin.Recipes.Name(s.Material));
+                    ImGui.TextUnformatted(row.Material);
                     ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(Fmt.N(plugin.Holdings.Get(s.Material).Total));
+                    ImGui.TextUnformatted(row.Held);
                     ImGui.TableNextColumn();
-                    for (var i = 0; i < s.Leves.Count; i++)
+                    for (var i = 0; i < row.Leves.Count; i++)
                     {
-                        var l = s.Leves[i];
                         if (i > 0) ImGui.SameLine(0, 0);
-                        ImGui.TextColored(snap.CanTake(l) ? Widget.Green : Widget.Grey,
-                            $"{(i > 0 ? ", " : "")}{LeveData.Abbr(l.ClassJobId)} {l.Level} {l.Name}");
+                        ImGui.TextColored(row.Leves[i].CanTake ? Widget.Green : Widget.Grey, row.Leves[i].Text);
                     }
                 }
                 ImGui.EndTable();
@@ -623,9 +668,11 @@ public sealed class MainWindow : ThemedWindow
     private void RebuildMaterialSummary(MaterialIndex idx)
     {
         gilBuilt = DateTime.UtcNow;
-        retiredHeld = idx.DoneUsers.Keys.Where(i => !idx.StillNeeded(i))
+        var retired = idx.DoneUsers.Keys.Where(i => !idx.StillNeeded(i))
             .Select(i => (Name: plugin.Recipes.Name(i), Held: plugin.Holdings.Get(i).Total))
             .Where(x => x.Held > 0).OrderBy(x => x.Name).ToList();
+        retiredHeldCount = retired.Count;
+        retiredHeldText = string.Join(", ", retired.Select(x => $"{x.Name} ×{x.Held}"));
         gilLine = "";
         if (plugin.TradeOrder is not { } mat || plugin.Plan.Doc == null)
             return;
@@ -640,6 +687,33 @@ public sealed class MainWindow : ThemedWindow
 
     // ------------------------------------------------------------------ plan
 
+    /// <summary>The Plan tab's story line and leves, remade after each read of the game (about once a second).</summary>
+    private sealed record PlanText(string Open, string Next, LeveHub? NextHub, List<PlanGroup> Groups);
+
+    private sealed record PlanGroup(string Id, string Heading, LeveInfo First, List<(bool InJournal, string Text)> Leves, string More);
+
+    private PlanText? planText;
+    private DateTime planTextFor;
+
+    private PlanText CurrentPlanText(PhaseStatus current)
+    {
+        if (planText != null && planTextFor == plugin.State.ReadUtc)
+            return planText;
+        planTextFor = plugin.State.ReadUtc;
+        var (open, next, hub) = plugin.StoryProgress();
+        var groups = new List<PlanGroup>();
+        foreach (var g in Phases.Candidates(plugin.Data, plugin.State.Snapshot(plugin.Data), current))
+        {
+            var count = g.Count();
+            groups.Add(new PlanGroup(g.Key, $"{g.Key} · {count}", g.First(), g.Take(12).Select(l =>
+            {
+                var inJournal = plugin.State.Journal.Contains(l.Id);
+                return (inJournal, $"Lv {l.Level,3}  {l.Name}{(l.Large ? " (L)" : "")}{(inJournal ? "  · in journal" : "")}");
+            }).ToList(), count > 12 ? $"… and {count - 12} more" : ""));
+        }
+        return planText = new PlanText(open, "Locked: " + next, hub, groups);
+    }
+
     private void DrawPlan()
     {
         var phases = plugin.Phases;
@@ -650,9 +724,9 @@ public sealed class MainWindow : ThemedWindow
         ImGui.TextWrapped("The phases of the leve plan, ordered by achievements per allowance, with progress from the leves the game says you've finished.");
 
         // Story progress: which leve hubs your character has opened.
-        var (open, next, nextHub) = plugin.StoryProgress();
-        ImGui.TextColored(Widget.Green, open);
-        if (nextHub != null)
+        var text = CurrentPlanText(current);
+        ImGui.TextColored(Widget.Green, text.Open);
+        if (text.NextHub is { } nextHub)
         {
             ImGui.PushID("nexthub");
             if (Dalamud.Interface.Components.ImGuiComponents.IconButton(Dalamud.Interface.FontAwesomeIcon.Flag))
@@ -661,7 +735,7 @@ public sealed class MainWindow : ThemedWindow
                 ImGui.SetTooltip($"Flag {nextHub.Issuer} on the map");
             ImGui.PopID();
             ImGui.SameLine();
-            ImGui.TextColored(Widget.Amber, "Locked: " + next);
+            ImGui.TextColored(Widget.Amber, text.Next);
         }
         ImGui.TextColored(Widget.Grey, "Locked leves aren't suggested, but still count in the phase totals.");
 
@@ -699,8 +773,7 @@ public sealed class MainWindow : ThemedWindow
         ImGui.Spacing();
         ImGui.TextUnformatted($"Doable now for phase {current.Number}" + (current.Focus.Length > 0 ? $" · {current.Focus}" : ""));
         ImGui.TextColored(Widget.Grey, $"Grouped by levemete, {(Phases.LowestFirst(current) ? "lowest" : "highest")} level first. Click the flag to put the levemete on the map.");
-        var groups = Phases.Candidates(plugin.Data, plugin.State.Snapshot(plugin.Data), current);
-        if (groups.Count == 0)
+        if (text.Groups.Count == 0)
         {
             ImGui.TextColored(Widget.Grey, current.Number == 6
                 ? "Today's gil leves are on the Today tab."
@@ -709,22 +782,18 @@ public sealed class MainWindow : ThemedWindow
         }
 
         ImGui.BeginChild("candidates", Vector2.Zero, true);
-        foreach (var g in groups)
+        foreach (var g in text.Groups)
         {
-            var first = g.First();
-            ImGui.PushID(g.Key);
-            if (first.HasLocation && Dalamud.Interface.Components.ImGuiComponents.IconButton(Dalamud.Interface.FontAwesomeIcon.Flag))
-                plugin.FlagLevemete(first);
+            ImGui.PushID(g.Id);
+            if (g.First.HasLocation && Dalamud.Interface.Components.ImGuiComponents.IconButton(Dalamud.Interface.FontAwesomeIcon.Flag))
+                plugin.FlagLevemete(g.First);
             ImGui.SameLine();
-            ImGui.TextUnformatted($"{g.Key} · {g.Count()}");
+            ImGui.TextUnformatted(g.Heading);
             ImGui.Indent();
-            foreach (var l in g.Take(12))
-            {
-                var inJournal = plugin.State.Journal.Contains(l.Id);
-                ImGui.TextColored(inJournal ? Widget.Amber : Vector4.One, $"Lv {l.Level,3}  {l.Name}{(l.Large ? " (L)" : "")}{(inJournal ? "  · in journal" : "")}");
-            }
-            if (g.Count() > 12)
-                ImGui.TextColored(Widget.Grey, $"… and {g.Count() - 12} more");
+            foreach (var (inJournal, line) in g.Leves)
+                ImGui.TextColored(inJournal ? Widget.Amber : Vector4.One, line);
+            if (g.More.Length > 0)
+                ImGui.TextColored(Widget.Grey, g.More);
             ImGui.Unindent();
             ImGui.PopID();
         }
@@ -733,11 +802,44 @@ public sealed class MainWindow : ThemedWindow
 
     // ---------------------------------------------------------------- checks
 
+    /// <summary>The Checks tab's counts over every leve, remade after each read of the game (about once a second).</summary>
+    private sealed record CheckText(string Levels, List<(string Kind, string Who, string Normal, string Large)> Done,
+        List<(string Quest, string Expansion, string Leves, Vector4 Colour, string State)> Hubs);
+
+    private CheckText? checkText;
+    private DateTime checkTextFor;
+
+    private CheckText CurrentCheckText()
+    {
+        if (checkText != null && checkTextFor == plugin.State.ReadUtc)
+            return checkText;
+        checkTextFor = plugin.State.ReadUtc;
+        var s = plugin.State;
+        var d = plugin.Data;
+        var levels = "Class levels: " + string.Join(", ", LeveData.Crafters.Concat(LeveData.Gatherers).Select(c => $"{d.ClassName(c)[..3].ToUpperInvariant()} {s.ClassLevels.GetValueOrDefault(c)}"));
+        var done = d.Leves.GroupBy(l => (l.Kind, Who: l.ClassJobId != 0 ? d.ClassName(l.ClassJobId) : l.GrandCompany != 0 ? LeveData.GcNames[l.GrandCompany] : "General"))
+            .Select(g =>
+            {
+                var large = g.Count(l => l.Large);
+                return (g.Key.Kind.ToString(), g.Key.Who, $"{g.Count(l => !l.Large && s.Done.Contains(l.Id))}/{g.Count(l => !l.Large)}",
+                    large == 0 ? "" : $"{g.Count(l => l.Large && s.Done.Contains(l.Id))}/{large}");
+            }).ToList();
+        var hubs = d.Hubs.OrderBy(h => h.Expansion).ThenBy(h => h.QuestId).Select(h =>
+        {
+            var (colour, state) = s.HubsDone.Contains(h.QuestId) ? (Widget.Green, "done")
+                : s.HubsAvailable.Contains(h.QuestId) ? (Widget.Amber, $"available from {h.Issuer}, {h.Place} ({h.X:0.0}, {h.Y:0.0})")
+                : (Widget.Red, "needs " + string.Join(", ", h.Requires.Select(q => $"{q.Name}{(GameState.QuestDone(q.Id) ? " ✓" : "")}")));
+            return (h.Name, h.ExpansionName, d.Leves.Count(l => l.UnlockQuest == h.QuestId).ToString(), colour, state);
+        }).ToList();
+        return checkText = new CheckText(levels, done, hubs);
+    }
+
     /// <summary>The raw values the plugin reads, to confirm them in game.</summary>
     private void DrawChecks()
     {
         var s = plugin.State;
         var d = plugin.Data;
+        var text = CurrentCheckText();
         ImGui.TextWrapped("What Leve Mammet reads from the game. Compare with the game's own windows to confirm the reads are right.");
         ImGui.Spacing();
 
@@ -747,7 +849,7 @@ public sealed class MainWindow : ThemedWindow
         if (s.TickIsFallback)
             ImGui.TextColored(Widget.Amber, "The game's timestamp looked wrong, so the 00:00 / 12:00 UTC schedule is used instead.");
         ImGui.TextUnformatted($"Grand Company: {(s.GrandCompany is >= 1 and <= 3 ? LeveData.GcNames[s.GrandCompany] : "none")} · highest combat level {s.CombatLevel}");
-        ImGui.TextUnformatted("Class levels: " + string.Join(", ", LeveData.Crafters.Concat(LeveData.Gatherers).Select(c => $"{d.ClassName(c)[..3].ToUpperInvariant()} {s.ClassLevels.GetValueOrDefault(c)}")));
+        ImGui.TextUnformatted(text.Levels);
 
         ImGui.Spacing();
         ImGui.TextUnformatted($"Leves done: {s.Done.Count} of {d.Leves.Count}");
@@ -758,18 +860,17 @@ public sealed class MainWindow : ThemedWindow
             ImGui.TableSetupColumn("Normal");
             ImGui.TableSetupColumn("(L)");
             ImGui.TableHeadersRow();
-            foreach (var g in d.Leves.GroupBy(l => (l.Kind, Who: l.ClassJobId != 0 ? d.ClassName(l.ClassJobId) : l.GrandCompany != 0 ? LeveData.GcNames[l.GrandCompany] : "General")))
+            foreach (var g in text.Done)
             {
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(g.Key.Kind.ToString());
+                ImGui.TextUnformatted(g.Kind);
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(g.Key.Who);
+                ImGui.TextUnformatted(g.Who);
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted($"{g.Count(l => !l.Large && s.Done.Contains(l.Id))}/{g.Count(l => !l.Large)}");
+                ImGui.TextUnformatted(g.Normal);
                 ImGui.TableNextColumn();
-                var large = g.Count(l => l.Large);
-                ImGui.TextUnformatted(large == 0 ? "" : $"{g.Count(l => l.Large && s.Done.Contains(l.Id))}/{large}");
+                ImGui.TextUnformatted(g.Large);
             }
             ImGui.EndTable();
         }
@@ -783,22 +884,17 @@ public sealed class MainWindow : ThemedWindow
             ImGui.TableSetupColumn("Leves");
             ImGui.TableSetupColumn("State");
             ImGui.TableHeadersRow();
-            foreach (var h in d.Hubs.OrderBy(h => h.Expansion).ThenBy(h => h.QuestId))
+            foreach (var h in text.Hubs)
             {
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(h.Name);
+                ImGui.TextUnformatted(h.Quest);
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(h.ExpansionName);
+                ImGui.TextUnformatted(h.Expansion);
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.Leves.Count(l => l.UnlockQuest == h.QuestId).ToString());
+                ImGui.TextUnformatted(h.Leves);
                 ImGui.TableNextColumn();
-                if (s.HubsDone.Contains(h.QuestId))
-                    ImGui.TextColored(Widget.Green, "done");
-                else if (s.HubsAvailable.Contains(h.QuestId))
-                    ImGui.TextColored(Widget.Amber, $"available from {h.Issuer}, {h.Place} ({h.X:0.0}, {h.Y:0.0})");
-                else
-                    ImGui.TextColored(Widget.Red, "needs " + string.Join(", ", h.Requires.Select(r => $"{r.Name}{(GameState.QuestDone(r.Id) ? " ✓" : "")}")));
+                ImGui.TextColored(h.Colour, h.State);
             }
             ImGui.EndTable();
         }
@@ -822,6 +918,9 @@ public sealed class MainWindow : ThemedWindow
     }
 
     // -------------------------------------------------------------- settings
+
+    private static readonly string[] PhaseLabels = ["Automatic (first phase with work you can do)", "1 · Unique battlecraft", "2 · Company leves",
+        "3 · Tradecraft", "4 · Fieldcraft", "5 · (L) leves", "6 · Payroll gil"];
 
     private void DrawSettings()
     {
@@ -850,9 +949,7 @@ public sealed class MainWindow : ThemedWindow
         ImGui.Spacing();
         ImGui.TextUnformatted("Plan");
         var pin = c.PinnedPhase;
-        string[] labels = ["Automatic (first phase with work you can do)", "1 · Unique battlecraft", "2 · Company leves",
-            "3 · Tradecraft", "4 · Fieldcraft", "5 · (L) leves", "6 · Payroll gil"];
-        if (ImGui.Combo("Phase", ref pin, labels, labels.Length))
+        if (ImGui.Combo("Phase", ref pin, PhaseLabels, PhaseLabels.Length))
         {
             c.PinnedPhase = pin;
             changed = true;

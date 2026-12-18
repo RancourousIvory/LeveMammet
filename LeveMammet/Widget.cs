@@ -27,6 +27,14 @@ public sealed class Widget : ThemedWindow
 
     private readonly Plugin plugin;
     private readonly MainWindow mainWindow;
+    private readonly BatchView batchView;
+
+    /// <summary>The widget's own lines, put together once per read of the game (about once a second), not every frame.</summary>
+    private sealed record Lines(Vector4 HeaderColour, string Header, string Tick, string Cap, string Journal,
+        string JournalTooltip, string Title, string TitleTooltip, float Progress, string ProgressText, string Left, string Finished);
+
+    private Lines? lines;
+    private DateTime linesFor;
 
     /// <summary>Hidden with × until this time (the next allowance tick).</summary>
     public DateTime? DismissedUntilUtc { get; set; }
@@ -35,6 +43,7 @@ public sealed class Widget : ThemedWindow
     {
         this.plugin = plugin;
         this.mainWindow = mainWindow;
+        batchView = new BatchView(plugin, detailed: false);
         IsOpen = true;
         RespectCloseHotkey = false;
         DisableWindowSounds = true;
@@ -69,47 +78,72 @@ public sealed class Widget : ThemedWindow
         BgAlpha = plugin.Config.WidgetOpacity;
     }
 
-    public override void Draw()
+    private Lines BuildLines()
     {
         var s = plugin.State;
         var now = DateTime.UtcNow;
-        var scale = ImGuiHelpers.GlobalScale;
+        var cap = s.CapAtUtc();
+        var near = cap is { } at && (at - now).TotalHours <= plugin.Config.CapWarningHours;
+        var finished = s.FinishedSinceTick();
+        string title = "", tooltip = "", progress = "", left = "";
+        var fraction = 0f;
+        if (plugin.Current is { } p)
+        {
+            title = p.Focus.Length > 0 ? $"Phase {p.Number} · {p.Focus}" : $"Phase {p.Number}";
+            tooltip = $"{p.Title}\nUnlocks: {p.Unlocks}" + (p.Note.Length > 0 ? $"\n\n{p.Note}" : "") + "\n\nClick: open Leve Mammet";
+            if (p.FocusTotal > 0)
+                (fraction, progress) = ((float)p.FocusDone / p.FocusTotal, $"{p.FocusDone}/{p.FocusTotal}");
+            left = (p.Remaining < 0 ? "" : $"{Fmt.N(p.Remaining)} allowances left in phase · ") + $"{p.DoableNow} doable now";
+        }
+        return new Lines(
+            cap == null ? Red : near ? Amber : Green,
+            $"Leves {s.Allowances}/{GameState.AllowanceCap}",
+            s.Allowances >= GameState.AllowanceCap ? "· capped" : $"· +3 in {Fmt.Until(now, s.NextTickUtc)}",
+            cap == null ? "At the cap: new allowances are lost until you spend some." : near ? $"Cap of 100 in {Fmt.Until(now, cap.Value)}" : "",
+            s.Journal.Count > 0 ? $"{s.Journal.Count} leve{(s.Journal.Count == 1 ? "" : "s")} in your journal" : "",
+            string.Join("\n", s.Journal.Select(id => plugin.Data.ById.TryGetValue(id, out var l) ? $"{l.Name} (Lv {l.Level})" : $"Leve {id}")),
+            title, tooltip, fraction, progress, left,
+            finished > 0 ? $"✓ {finished} finished since the last allowances" : "");
+    }
+
+    public override void Draw()
+    {
+        if (lines == null || linesFor != plugin.State.ReadUtc)
+        {
+            linesFor = plugin.State.ReadUtc;
+            lines = BuildLines();
+        }
+        var t = lines;
 
         // Header: allowances, next tick, dismiss.
-        var cap = s.CapAtUtc();
-        var capHours = cap is { } at ? (at - now).TotalHours : 0;
-        var colour = cap == null ? Red : capHours <= plugin.Config.CapWarningHours ? Amber : Green;
-        ImGui.TextColored(colour, $"Leves {s.Allowances}/{GameState.AllowanceCap}");
+        ImGui.TextColored(t.HeaderColour, t.Header);
         ImGui.SameLine();
-        ImGui.TextColored(Grey, s.Allowances >= GameState.AllowanceCap ? "· capped" : $"· +3 in {Fmt.Until(now, s.NextTickUtc)}");
+        ImGui.TextColored(Grey, t.Tick);
         ImGui.SameLine();
         if (ImGui.SmallButton("×"))
-            DismissedUntilUtc = s.NextTickUtc;
+            DismissedUntilUtc = plugin.State.NextTickUtc;
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Hide until the next allowances arrive. '/leve widget' turns the widget off.");
 
-        if (cap == null)
-            ImGui.TextColored(Red, "At the cap: new allowances are lost until you spend some.");
-        else if (capHours <= plugin.Config.CapWarningHours)
-            ImGui.TextColored(Amber, $"Cap of 100 in {Fmt.Until(now, cap.Value)}");
+        if (t.Cap.Length > 0)
+            ImGui.TextColored(t.HeaderColour, t.Cap);  // red at the cap, amber near it, like the header
 
-        if (s.Journal.Count > 0)
+        if (t.Journal.Length > 0)
         {
-            ImGui.TextColored(Grey, $"{s.Journal.Count} leve{(s.Journal.Count == 1 ? "" : "s")} in your journal");
+            ImGui.TextColored(Grey, t.Journal);
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip(string.Join("\n", s.Journal.Select(id => plugin.Data.ById.TryGetValue(id, out var l) ? $"{l.Name} (Lv {l.Level})" : $"Leve {id}")));
+                ImGui.SetTooltip(t.JournalTooltip);
         }
 
         ImGui.Separator();
 
-        if (plugin.Current is not { } p)
+        if (t.Title.Length == 0)
             return;
 
-        var title = p.Focus.Length > 0 ? $"Phase {p.Number} · {p.Focus}" : $"Phase {p.Number}";
-        ImGui.TextUnformatted(title);
+        ImGui.TextUnformatted(t.Title);
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip($"{p.Title}\nUnlocks: {p.Unlocks}" + (p.Note.Length > 0 ? $"\n\n{p.Note}" : "") + "\n\nClick: open Leve Mammet");
+            ImGui.SetTooltip(t.TitleTooltip);
             if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
                 mainWindow.IsOpen = true;
         }
@@ -119,20 +153,16 @@ public sealed class Widget : ThemedWindow
             ImGui.TextColored(Grey, "(pinned)");
         }
 
-        if (p.FocusTotal > 0)
-            ImGui.ProgressBar((float)p.FocusDone / p.FocusTotal, new Vector2(220 * scale, 0), $"{p.FocusDone}/{p.FocusTotal}");
-
-        var left = p.Remaining < 0 ? "" : $"{Fmt.N(p.Remaining)} allowances left in phase · ";
-        ImGui.TextColored(Grey, $"{left}{p.DoableNow} doable now");
-
-        var finished = s.FinishedSinceTick();
-        if (finished > 0)
-            ImGui.TextColored(Green, $"✓ {finished} finished since the last allowances");
+        if (t.ProgressText.Length > 0)
+            ImGui.ProgressBar(t.Progress, new Vector2(220 * ImGuiHelpers.GlobalScale, 0), t.ProgressText);
+        ImGui.TextColored(Grey, t.Left);
+        if (t.Finished.Length > 0)
+            ImGui.TextColored(Green, t.Finished);
 
         if (plugin.Config.WidgetShowBatch && plugin.Batch is { } batch)
         {
             ImGui.Separator();
-            BatchView.Draw(plugin, batch, detailed: false);
+            batchView.Draw(batch);
         }
     }
 }
