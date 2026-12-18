@@ -1,0 +1,10 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>0.1.0.0</Version>
+    <Description>A leve achievement plan as an in-game widget: allowances, the next tick and the current plan phase.</Description>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="givers.json" LogicalName="LeveMammet.givers.json" />
+  </ItemGroup>
+</Project>

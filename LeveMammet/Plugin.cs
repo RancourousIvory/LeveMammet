@@ -1,0 +1,694 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Dalamud.Game.Command;
+using Dalamud.Game.Gui.Dtr;
+using Dalamud.Game.Text.SeStringHandling.Payloads;
+using Dalamud.Interface.Windowing;
+using Dalamud.IoC;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
+
+namespace LeveMammet;
+
+public sealed class Plugin : IDalamudPlugin
+{
+    [PluginService] internal static IDalamudPluginInterface PluginInterface { get; private set; } = null!;
+    [PluginService] internal static ICommandManager CommandManager { get; private set; } = null!;
+    [PluginService] internal static IClientState ClientState { get; private set; } = null!;
+    [PluginService] internal static IPlayerState PlayerState { get; private set; } = null!;
+    [PluginService] internal static IFramework Framework { get; private set; } = null!;
+    [PluginService] internal static ICondition Condition { get; private set; } = null!;
+    [PluginService] internal static IDtrBar DtrBar { get; private set; } = null!;
+    [PluginService] internal static IPluginLog Log { get; private set; } = null!;
+    [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
+    [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
+    [PluginService] internal static IAddonLifecycle AddonLifecycle { get; private set; } = null!;
+
+    private const string Command = "/leve";
+
+    public Configuration Config { get; }
+    public LeveData Data { get; private set; }
+    public GameState State { get; } = new();
+    public PlanFile Plan { get; } = new();
+
+    private RecipeData? recipes;
+
+    /// <summary>The Recipe sheet, loaded the first time a crafting list is built.</summary>
+    public RecipeData Recipes => recipes ??= new RecipeData(new DalamudSheets(DataManager));
+
+    /// <summary>Today's batch from the latest read (null until logged in).</summary>
+    public Batch? Batch { get; private set; }
+
+    /// <summary>The six plan phases from the latest read (empty until logged in).</summary>
+    public List<PhaseStatus> Phases { get; private set; } = new();
+    public PhaseStatus? Current { get; private set; }
+
+    /// <summary>What you hold, from Allagan Tools (bags, saddlebag, retainers).</summary>
+    public Holdings Holdings { get; } = new();
+    /// <summary>Market prices from Universalis, kept fresh in the background.</summary>
+    public MarketMammet Prices { get; }
+
+    /// <summary>Who sells what for gil (built in the background at start; null until ready).</summary>
+    public VendorIndex? Vendors { get; private set; }
+
+    /// <summary>Item id → NPC vendor price, for items in any gil shop (null until read).</summary>
+    private Dictionary<uint, int>? vendorPrices;
+
+    private string scoredFor = "";
+    private bool refreshNow;
+
+    /// <summary>Where-used index for unfinished tradecraft leves (null until logged in).</summary>
+    public MaterialIndex? Materials { get; private set; }
+
+    public AllaganSync Allagan { get; } = new();
+    private HashSet<uint>? submarineMaterials;
+
+    /// <summary>Items that go into submersible parts, all the way down: never on the retired list.</summary>
+    public HashSet<uint> SubmarineMaterials => submarineMaterials ??= AllaganFilter.SubmarineMaterials(new DalamudSheets(DataManager), Recipes);
+
+    /// <summary>Dawntrail's top foods and what they're cooked from: never on the retired list.</summary>
+    public HashSet<uint> FoodMaterials => foodMaterials ??= AllaganFilter.FoodMaterials(Recipes);
+    private HashSet<uint>? foodMaterials;
+
+    /// <summary>Never on the retired list: submersible materials, top foods, and draughts and other medicine.</summary>
+    private HashSet<uint> KeepItems => keepItems ??= SubmarineMaterials.Concat(FoodMaterials)
+        .Concat(AllaganFilter.NeverList(new DalamudSheets(DataManager))).ToHashSet();
+    private HashSet<uint>? keepItems;
+
+    /// <summary>Retired held items kept off the list because submersibles or top foods use them.</summary>
+    public (int Submarine, int Food) KeptCounts()
+    {
+        if (Materials is not { } idx || Holdings.Pass == 0)
+            return (0, 0);
+        var held = Holdings.Totals();
+        var all = AllaganFilter.Retired(idx, i => held.GetValueOrDefault(i), new HashSet<uint>(), Recipes.Name);
+        return (all.Count(r => SubmarineMaterials.Contains(r.ItemId)), all.Count(r => FoodMaterials.Contains(r.ItemId)));
+    }
+
+    /// <summary>Held leve materials no unfinished leve needs and no submersible part uses (empty until holdings are counted).</summary>
+    public List<RetiredItem> RetiredForAllagan()
+    {
+        if (Materials is not { } idx || Holdings.Pass == 0)
+            return new();
+        var held = Holdings.Totals();
+        return AllaganFilter.Retired(idx, i => held.GetValueOrDefault(i), KeepItems, Recipes.Name);
+    }
+
+    /// <summary>Writes the retired list into Allagan Tools (Today and Materials tabs, /leve allagan).</summary>
+    public void UpdateAllaganList()
+    {
+        if (Config.AllaganListSync)
+            Allagan.Start(RetiredForAllagan());
+        else
+            mainWindow.OpenSettings();  // it's off by default; the setting says what it does
+    }
+
+    /// <summary>The material order's steps (empty until built, or with the level order chosen).</summary>
+    public List<RetireStep> MaterialSteps { get; private set; } = new();
+
+    /// <summary>The material order as a flat list of leves, or null while it's off or not built yet.</summary>
+    public List<LeveInfo>? TradeOrder => Config.TradecraftOrder != 0 && MaterialSteps.Count > 0 ? materialOrder : null;
+
+    private List<LeveInfo> materialOrder = new();
+    private bool materialsDirty = true;
+    private string materialsKey = "";
+    private int orderBuiltFor = -1;
+    private System.Threading.Tasks.Task? orderTask;
+    private MaterialTooltip? materialTooltip;
+
+    /// <summary>Why the material tooltip isn't set up yet, or "".</summary>
+    public string MaterialTooltipIssue => materialTooltip?.LastIssue ?? "";
+
+    private readonly WindowSystem windows = new("LeveMammet");
+    private readonly MainWindow mainWindow;
+    private readonly Widget widget;
+    private readonly IDtrBarEntry dtrEntry;
+    private DateTime lastRead = DateTime.MinValue;
+    private bool readFailed;
+    private ulong holdingsFor;
+
+    public Plugin()
+    {
+        Config = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        Data = LoadLeves();
+        Prices = new MarketMammet(PluginInterface.GetPluginConfigDirectory());
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            try
+            {
+                var sheets = new DalamudSheets(DataManager);
+                var v = new VendorIndex(sheets);
+                var prices = v.Prices();
+                Log.Information($"Leve Mammet: {prices.Count} items sold by an NPC for gil, {v.ShopWithoutNpc.Count} in gil shops no NPC opens");
+                Vendors = v;
+                vendorPrices = prices;
+            }
+            catch (Exception e)
+            {
+                Log.Warning(e, "Leve Mammet: could not read NPC vendors");
+            }
+        });
+
+        State.DoneChanged += MarkMaterialsDirty;
+        materialTooltip = new MaterialTooltip(this);
+
+        mainWindow = new MainWindow(this);
+        widget = new Widget(this, mainWindow);
+        windows.AddWindow(mainWindow);
+        windows.AddWindow(widget);
+
+        CommandManager.AddHandler(Command, new CommandInfo(OnCommand)
+        {
+            HelpMessage = "Open Leve Mammet. '/leve widget' shows or hides the widget. '/leve teamcraft' opens a Teamcraft list import for today's leves in the Teamcraft desktop app. '/leve artisan' copies an Artisan crafting list for them. '/leve allagan' updates the Allagan Tools list (off by default, see Settings).",
+        });
+
+        dtrEntry = DtrBar.Get("Leve Mammet");
+        dtrEntry.OnClick = _ => mainWindow.Toggle();
+
+        PluginInterface.UiBuilder.Draw += windows.Draw;
+        PluginInterface.UiBuilder.OpenMainUi += mainWindow.Toggle;
+        PluginInterface.UiBuilder.OpenConfigUi += mainWindow.OpenSettings;
+        Framework.Update += OnUpdate;
+    }
+
+    public void Dispose()
+    {
+        Framework.Update -= OnUpdate;
+        Allagan.Abort();
+        State.DoneChanged -= MarkMaterialsDirty;
+        Prices.Dispose();
+        materialTooltip?.Dispose();
+        PluginInterface.UiBuilder.Draw -= windows.Draw;
+        PluginInterface.UiBuilder.OpenMainUi -= mainWindow.Toggle;
+        PluginInterface.UiBuilder.OpenConfigUi -= mainWindow.OpenSettings;
+        CommandManager.RemoveHandler(Command);
+        dtrEntry.Remove();
+        windows.RemoveAllWindows();
+    }
+
+    private void OnUpdate(IFramework framework)
+    {
+        Allagan.Tick();  // first: an update in progress must finish even if you log out
+        if (!ClientState.IsLoggedIn)
+        {
+            dtrEntry.Shown = false;
+            State.Reset();
+            Batch = null;
+            BatchSteps = new();
+            return;
+        }
+
+        var timer = new SectionTimer();
+        if (PlayerState.ContentId is var me && me != 0 && me != holdingsFor)
+        {
+            holdingsFor = me;
+            Holdings.Reset();
+            MaterialSteps = new();
+            materialOrder = new();
+            orderBuiltFor = -1;
+        }
+        Holdings.Paused = Allagan.Busy;
+        Holdings.Tick();
+        timer.Mark("holdings");
+        var now = DateTime.UtcNow;
+        if ((now - lastRead).TotalSeconds < 1)
+        {
+            ReportSlow(timer, now);
+            return;
+        }
+        lastRead = now;
+
+        try
+        {
+            State.Read(Data, now);
+            timer.Mark("read");
+            Rescore(now);
+            timer.Mark("rescore");
+            if (State.Valid)
+            {
+                var snap = State.Snapshot(Data);
+                Phases = LeveMammet.Phases.Compute(Data, snap);
+                Current = LeveMammet.Phases.Current(Phases, Config.PinnedPhase);
+                timer.Mark("phases");
+                UpdateMaterials(snap);
+                timer.Mark("materials");
+                Batch = Batcher.Build(Data, Plan, snap, Current, State.Allowances, State.Journal,
+                    Config.BatchSize, SkippedNow(now), TradeOrder);
+                timer.Mark("batch");
+            }
+            readFailed = false;
+        }
+        catch (Exception e)
+        {
+            // Log once per failure streak, not every second.
+            if (!readFailed)
+                Log.Error(e, "Failed to read leve state");
+            readFailed = true;
+        }
+
+        UpdateBatchSteps();
+        timer.Mark("batchSteps");
+        Prices.Tick(Config, Plan, PricedItems, IngredientItems, HotItems(), GameBusy(), now, refreshNow);
+        timer.Mark("prices");
+        refreshNow = false;
+        UpdateDtr(now);
+        ReportSlow(timer, now);
+    }
+
+    private DateTime lastSlowReport = DateTime.MinValue;
+
+    /// <summary>
+    /// Logs which part of a slow update took the time (Dalamud's [HITCH] warning only names OnUpdate), at most once a
+    /// minute. A garbage collection during the update shows as "gc" in the line.
+    /// </summary>
+    private void ReportSlow(SectionTimer timer, DateTime now)
+    {
+        if (timer.TotalMs < 40 || now - lastSlowReport < TimeSpan.FromMinutes(1))
+            return;
+        lastSlowReport = now;
+        Log.Warning($"Leve Mammet: slow update {timer.TotalMs:0} ms ({timer}); market refresh running: {Prices.Running}");
+    }
+
+    /// <summary>Items whose price matters today: today's leves and buy list, and the gil list's leves.</summary>
+    private IReadOnlySet<uint> HotItems()
+    {
+        var hot = new HashSet<uint>();
+        foreach (var r in Batch?.Rows ?? Enumerable.Empty<BatchRow>())
+            if (r.Plan?.ItemId is { } i)
+                hot.Add(i);
+        foreach (var s in BatchSteps)
+            if (s.How is "market" or "vendor")
+                hot.Add(s.Item);
+        if (Plan.Doc is { } doc)
+            foreach (var id in doc.Spam)
+                if (Plan[id]?.ItemId is { } i)
+                    hot.Add(i);
+        return hot;
+    }
+
+    private static readonly Dalamud.Game.ClientState.Conditions.ConditionFlag[] BusyFlags =
+    [
+        Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat,
+        Dalamud.Game.ClientState.Conditions.ConditionFlag.BoundByDuty,
+        Dalamud.Game.ClientState.Conditions.ConditionFlag.BoundByDuty56,
+        Dalamud.Game.ClientState.Conditions.ConditionFlag.BoundByDuty95,
+        Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas,
+        Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51,
+    ];
+
+    /// <summary>Combat, duties and zone changes: no background refresh starts then. Returns the flag, or "".</summary>
+    private static string GameBusy() => BusyFlags.Where(f => Condition[f]).Select(f => f.ToString()).FirstOrDefault() ?? "";
+
+    private void UpdateDtr(DateTime now)
+    {
+        dtrEntry.Shown = Config.ShowServerInfoBar && State.Valid;
+        if (!dtrEntry.Shown)
+            return;
+
+        var phase = Current is { } c ? $" · P{c.Number}" + (c.FocusTotal > 0 ? $" {c.FocusDone}/{c.FocusTotal}" : "") : "";
+        dtrEntry.Text = $"Leves {State.Allowances}{phase}";
+        dtrEntry.Tooltip = $"{State.Allowances}/{GameState.AllowanceCap} allowances, +3 in {Fmt.Until(now, State.NextTickUtc)}"
+            + (Current is { } p ? $"\nPhase {p.Number}: {p.Title}" + (p.Focus.Length > 0 ? $"\n{p.Focus} {p.FocusDone}/{p.FocusTotal}" : "") : "");
+    }
+
+    /// <summary>Leves skipped by hand whose skip hasn't run out.</summary>
+    private void MarkMaterialsDirty() => materialsDirty = true;
+
+    /// <summary>Tradecraft turn-in items: what the market mammet prices.</summary>
+    private IReadOnlyCollection<uint> PricedItems =>
+        pricedItems ??= Data.Leves.Where(l => l.Kind == LeveKind.Trade && l.TurnInItem != 0).Select(l => l.TurnInItem).ToHashSet();
+
+    private HashSet<uint>? pricedItems;
+
+    /// <summary>Everything below the turn-ins in their recipes (crystals included): priced on the data center and
+    /// counted in your bags, so crafting can be priced.</summary>
+    private IReadOnlyCollection<uint> IngredientItems => ingredientItems ??= CraftCoster.TreeItems(Recipes, PricedItems);
+
+    private HashSet<uint>? ingredientItems;
+
+    /// <summary>Prices crafting for the latest scoring (your class levels and what you hold then); null before that.</summary>
+    public CraftCoster? Coster { get; private set; }
+
+    /// <summary>How today's crafted turn-ins are made: held, bought and crafted parts, sharing one pool of what you hold.</summary>
+    public List<CraftStep> BatchSteps { get; private set; } = new();
+
+    private string batchStepsKey = "";
+    private System.Threading.Tasks.Task<(PlanDoc Doc, CraftCoster? Coster)>? scoreTask;
+
+    private void UpdateBatchSteps()
+    {
+        var coster = Coster;
+        if (coster == null || Batch == null)
+        {
+            BatchSteps = new();
+            batchStepsKey = "";
+            return;
+        }
+        var groups = Batch.Rows.Where(r => r.Plan is { Crafted: true, ItemId: not null })
+            .GroupBy(r => r.Plan!.ItemId!.Value)
+            .Select(g => (Item: g.Key, Leve: g.First().Leve, Short: g.Sum(r => r.Need) - g.First().Have))
+            .Where(g => g.Short > 0).ToList();
+        var key = string.Join(",", groups.Select(g => $"{g.Item}:{g.Short}")) + "|" + Plan.Doc?.Meta.BuiltAt;
+        if (key == batchStepsKey)
+            return;
+        batchStepsKey = key;
+        var steps = new List<CraftStep>();
+        var taken = new Dictionary<uint, int>();
+        foreach (var g in groups)  // the coster prices from its own snapshot: no lock
+            if (coster.TopRecipe(g.Item, g.Leve.ClassJobId) is { } recipe)
+                coster.Craft(recipe, g.Short, taken, steps);
+        BatchSteps = steps;
+    }
+
+    /// <summary>
+    /// Re-prices every leve (Scorer) when new prices arrive, vendor prices are first read, the leves you can take
+    /// change (the gil list skips locked ones) or the market settings change.
+    /// </summary>
+    private void Rescore(DateTime now)
+    {
+        if (vendorPrices == null)
+            return;
+        var locked = State.Valid ? Data.Leves.Where(l => !State.IsUnlocked(l)).Select(l => l.Id).ToHashSet() : null;
+        if (scoreTask is { IsCompleted: true } done)
+        {
+            scoreTask = null;
+            if (done.IsCompletedSuccessfully)
+            {
+                Plan.Set(done.Result.Doc);
+                Coster = done.Result.Coster;
+                batchStepsKey = "";
+                // No MarkMaterialsDirty here: UpdateMaterials' key changes when the plan's turn-ins do.
+            }
+            else
+                Log.Error(done.Exception!, "Leve Mammet: scoring failed");
+        }
+        if (scoreTask != null)
+            return;
+        // Crafting is priced with your crafter levels and what you hold (refreshed about once a minute).
+        Dictionary<uint, int>? levels = null;
+        if (State.Valid)
+        {
+            var snap = State.Snapshot(Data);
+            levels = LeveData.Crafters.ToDictionary(c => c, c => snap.ClassLevel(c));
+        }
+        var held = Holdings.Pass > 0 ? Holdings.Totals() : new Dictionary<uint, int>();
+        var key = $"{Config.DataCenter}|{Config.HomeWorld}|{locked?.Count}|{locked?.Sum(i => (long)i)}|" +
+                  $"{(levels == null ? "-" : string.Join(",", levels.Values))}|{Holdings.Version}|{Holdings.Pass > 0}";
+        if (!Prices.Changed && key == scoredFor && Plan.Doc != null)
+            return;
+        Prices.Changed = false;
+        scoredFor = key;
+        var recipes = Recipes;
+        var vendors = vendorPrices;
+        var (dc, home) = (Config.DataCenter, Config.HomeWorld);
+        // Scored on a copy, so neither this thread nor the price fetch waits on the other while scoring runs, and the
+        // coster it returns keeps pricing from that same copy.
+        MarketStore store;
+        lock (Prices.Store)
+            store = Prices.Store.Snapshot();
+        scoreTask = System.Threading.Tasks.Task.Run(() =>
+        {
+            var coster = levels == null ? null
+                : new CraftCoster(recipes, store, vendors, c => levels.GetValueOrDefault(c), held);
+            return (Scorer.Score(Data, store, vendors, locked, dc, home, DateTimeOffset.UtcNow, coster), coster);
+        });
+    }
+
+    /// <summary>Re-fetch every price now (Settings button).</summary>
+    public void RefreshPricesNow() => refreshNow = true;
+
+    /// <summary>
+    /// Leve tables from the game, with each leve's giver from the giver table shipped with the plugin (the game only
+    /// says who you hand a leve in to).
+    /// </summary>
+    private LeveData LoadLeves()
+    {
+        var data = new LeveData(new DalamudSheets(DataManager), LeveGiver.Embedded());
+        Log.Information($"Leve Mammet: {data.Leves.Count} leves loaded, {data.GiversApplied} placed at their giver");
+        foreach (var p in data.GiverProblems.Take(20))
+            Log.Warning("Leve giver: " + p);
+        return data;
+    }
+
+    /// <summary>Rebuilds the where-used index when leves finish or settings change, and the material order (in the
+    /// background) after each pass over what you hold.</summary>
+    private void UpdateMaterials(PlayerSnapshot snap)
+    {
+        // Keyed on the plan's turn-in counts, not its build time: every re-score has a new build time, and this index
+        // is rebuilt on the game's thread.
+        var key = $"{Config.CountLargeLeves}|{TurnInsKey()}|{string.Join(",", LeveData.Crafters.Select(c => snap.ClassLevel(c)))}";
+        if (materialsDirty || Materials == null || key != materialsKey)
+        {
+            Materials = MaterialIndex.Build(Recipes,
+                Data.Leves.Where(l => l.Kind == LeveKind.Trade && (Config.CountLargeLeves || !l.Large)),
+                l => !snap.IsDone(l.Id), l => 1 + (Plan[l.Id]?.ExtraTurnIns ?? 0), snap.ClassLevel);
+            Holdings.Watch(Materials.Users.Keys.Concat(Materials.DoneUsers.Keys).Concat(IngredientItems));
+            materialsDirty = false;
+            materialsKey = key;
+            orderBuiltFor = -1;
+        }
+
+        if (Config.TradecraftOrder == 0 || orderTask is { IsCompleted: false } || Holdings.Pass == 0)
+            return;
+        var stamp = Holdings.Version * 4 + Config.TradecraftOrder;
+        if (stamp == orderBuiltFor)
+            return;
+        orderBuiltFor = stamp;
+        var idx = Materials;
+        var held = Holdings.Totals();
+        var leves = Data.Leves.Where(l => l.Kind == LeveKind.Trade && !l.Large && !snap.IsDone(l.Id)).ToList();
+        var npa = leves.ToDictionary(l => l.Id, l => Plan[l.Id]?.NetPerAllowance);
+        var rule = Config.TradecraftOrder == 1 ? RetireRule.HeldLowestLevel : RetireRule.HeldFewestLeves;
+        orderTask = System.Threading.Tasks.Task.Run(() =>
+        {
+            try
+            {
+                var steps = MaterialOrder.Build(idx, leves, i => held.GetValueOrDefault(i), l => npa.GetValueOrDefault(l.Id), rule);
+                materialOrder = MaterialOrder.Flatten(steps);
+                MaterialSteps = steps;
+            }
+            catch (Exception e)
+            {
+                Log.Error(e, "Leve Mammet: could not build the material order");
+            }
+        });
+    }
+
+    private DateTimeOffset? turnInsKeyFor;
+    private string turnInsKey = "";
+
+    /// <summary>The plan's extra turn-ins per tradecraft leve (all the index uses from the plan), worked out once per plan.</summary>
+    private string TurnInsKey()
+    {
+        var built = Plan.Doc?.Meta.BuiltAt;
+        if (built != turnInsKeyFor)
+        {
+            turnInsKeyFor = built;
+            var h = new HashCode();
+            foreach (var l in Data.Leves)
+                if (l.Kind == LeveKind.Trade)
+                    h.Add(Plan[l.Id]?.ExtraTurnIns ?? 0);
+            turnInsKey = (Plan.Doc == null ? "none" : "") + h.ToHashCode();
+        }
+        return turnInsKey;
+    }
+
+    /// <summary>The tooltip line for an item in a tradecraft leve's recipe tree, or "" for other items.</summary>
+    public string MaterialLine(uint item)
+    {
+        if (Materials is not { } idx || !idx.Knows(item))
+            return "";
+        var h = Holdings.Get(item);
+        var where = Holdings.Source == "Allagan Tools"
+            ? $"bags {h.Bags}, saddlebag {h.Saddlebag}, retainers {h.Retainers}"
+            : $"bags {h.Bags}, saddlebag {h.Saddlebag}; retainers not counted without Allagan Tools";
+        if (idx.Users.TryGetValue(item, out var users))
+        {
+            var shown = string.Join(", ", users.Take(3).Select(u => $"{LeveData.Abbr(u.Leve.ClassJobId)} Lv {u.Leve.Level}"));
+            return $"{MaterialTooltip.Marker} still needed by {users.Count} leve{(users.Count == 1 ? "" : "s")} you haven't done " +
+                   $"({shown}{(users.Count > 3 ? " …" : "")}), {users.Sum(u => u.Amount)} in all if crafted from scratch.\n" +
+                   $"You hold {h.Total} ({where}).";
+        }
+        return $"{MaterialTooltip.Marker} no leve you haven't done uses this any more " +
+               $"({idx.DoneUsers.GetValueOrDefault(item)} finished leve{(idx.DoneUsers.GetValueOrDefault(item) == 1 ? "" : "s")} did" +
+               $"{(Config.CountLargeLeves ? "" : "; (L) leves not counted")}).\n" +
+               $"You hold {h.Total} ({where}). Other recipes may still use it.";
+    }
+
+    private HashSet<uint> SkippedNow(DateTime now)
+    {
+        var expired = Config.Skipped.Where(s => s.Value <= now).Select(s => s.Key).ToList();
+        if (expired.Count > 0)
+        {
+            foreach (var id in expired)
+                Config.Skipped.Remove(id);
+            Config.Save();
+        }
+        return Config.Skipped.Keys.ToHashSet();
+    }
+
+    /// <summary>Skips a leve until the next allowance tick, or un-skips it.</summary>
+    public void ToggleSkip(uint leveId)
+    {
+        if (!Config.Skipped.Remove(leveId))
+            Config.Skipped[leveId] = State.NextTickUtc;
+        Config.Save();
+        lastRead = DateTime.MinValue; // rebuild the batch on the next frame
+    }
+
+    /// <summary>Opens the map with a flag on the NPC who gives a "Leves of …" quest.</summary>
+    public void FlagHub(LeveHub hub) =>
+        GameGui.OpenMapWithMapLink(new MapLinkPayload(hub.Territory, hub.Map, hub.X, hub.Y));
+
+    /// <summary>
+    /// One line on story progress: the newest expansion whose leves are open, and what opens the next hub.
+    /// </summary>
+    public (string Open, string Next, LeveHub? NextHub) StoryProgress()
+    {
+        var hubs = Data.Hubs.Where(h => h.Expansion > 0).OrderBy(h => h.Expansion).ToList();
+        var done = hubs.LastOrDefault(h => State.HubsDone.Contains(h.QuestId));
+        var next = hubs.FirstOrDefault(h => !State.HubsDone.Contains(h.QuestId));
+        var open = done == null ? "A Realm Reborn leves" : $"leves through {done.ExpansionName} ({done.Place})";
+        if (next == null)
+            return ($"Every leve hub is open, {open}.", "", null);
+        var how = State.HubsAvailable.Contains(next.QuestId)
+            ? $"available now: take \"{next.Name}\" from {next.Issuer} in {next.Place} ({next.X:0.0}, {next.Y:0.0})"
+            : "needs main story " + string.Join(" and ", next.Requires.Select(r => $"\"{r.Name}\""));
+        return ($"Open: {open}.", $"{next.ExpansionName} leves ({next.Place}, {Data.Leves.Count(l => l.UnlockQuest == next.QuestId)}): {how}.", next);
+    }
+
+    /// <summary>Opens the map with a flag on a leve's levemete.</summary>
+    public void FlagLevemete(LeveInfo leve)
+    {
+        if (!leve.HasLocation)
+            return;
+        GameGui.OpenMapWithMapLink(new MapLinkPayload(leve.Territory, leve.Map, leve.X, leve.Y));
+    }
+
+    public void FlagVendor(VendorSpot v) =>
+        GameGui.OpenMapWithMapLink(new MapLinkPayload(v.Territory, v.Map, v.X, v.Y));
+
+    private void OnCommand(string command, string args)
+    {
+        if (args.Trim().Equals("widget", StringComparison.OrdinalIgnoreCase))
+        {
+            Config.ShowWidget = !Config.ShowWidget;
+            widget.DismissedUntilUtc = null;
+            Config.Save();
+            return;
+        }
+        if (args.Trim().Equals("allagan", StringComparison.OrdinalIgnoreCase))
+        {
+            UpdateAllaganList();
+            return;
+        }
+        if (args.Trim().Equals("artisan", StringComparison.OrdinalIgnoreCase))
+        {
+            mainWindow.RequestArtisan(scope: 0);
+            return;
+        }
+        if (args.Trim().Equals("teamcraft", StringComparison.OrdinalIgnoreCase))
+        {
+            mainWindow.RequestTeamcraft(scope: 0, open: true);
+            return;
+        }
+        mainWindow.Toggle();
+    }
+
+    /// <summary>Tradecraft leves (with how many times each) for a crafting list scope: 0 today, 1 one crafter, 2 all.</summary>
+    public List<(LeveInfo Leve, int Times)> CraftLeves(int scope, uint classJob)
+    {
+        if (scope == 0)
+            return Batch?.Rows.Select(r => (r.Leve, r.Times)).ToList() ?? new();
+        var snap = State.Snapshot(Data);
+        var candidates = Data.Leves
+            .Where(l => l.Kind == LeveKind.Trade && !l.Large && (scope == 2 || l.ClassJobId == classJob)
+                        && snap.CanTake(l) && (State.Journal.Contains(l.Id) || !Config.Skipped.ContainsKey(l.Id))
+                        // Filter "craft it" here too, so the cap counts only leves that make the list.
+                        && (!Config.CraftOnlyCraftIt || Plan[l.Id]?.CraftIt == true));
+        return CraftPlanner.PickLeves(candidates, State.Journal, CraftLeveCap, Plan, TradeOrder);
+    }
+
+    /// <summary>New leves a crafter list plans for: the typed number, your allowances now, or −1 for no cap.</summary>
+    public int CraftLeveCap => !Config.CraftLimitToAllowances ? -1
+        : Config.CraftLeveCount > 0 ? Config.CraftLeveCount : State.Allowances;
+
+    public CraftPlan BuildCraftPlan(int scope, uint classJob)
+    {
+        var snap = State.Snapshot(Data);
+        var needs = CraftPlanner.NeedsFor(CraftLeves(scope, classJob), Plan, Config.CraftHqWithoutPlan, Config.CraftOnlyCraftIt);
+        Func<uint, bool, int> have = Config.CraftSubtractCarried ? snap.ItemCount : (_, _) => 0;
+        return CraftPlanner.Build(Recipes, needs, snap.ClassLevel, have);
+    }
+
+    /// <summary>The same leves as an Artisan list: crafts per recipe, with intermediates if that's on.</summary>
+    /// <param name="intermediates">Also craft the ingredients that have recipes; null = the Crafting tab's setting.</param>
+    public ArtisanPlan BuildArtisanPlan(int scope, uint classJob, bool? intermediates = null)
+    {
+        var snap = State.Snapshot(Data);
+        var needs = CraftPlanner.NeedsFor(CraftLeves(scope, classJob), Plan, Config.CraftHqWithoutPlan, Config.CraftOnlyCraftIt);
+        Func<uint, bool, int> have = Config.CraftSubtractCarried ? snap.ItemCount : (_, _) => 0;
+        var withIntermediates = intermediates ?? Config.ArtisanIntermediates;
+        return ArtisanPlan.Build(Recipes, needs, snap.ClassLevel, have, withIntermediates,
+            withIntermediates && Coster is { } coster ? CraftedIngredients(coster, needs).Contains : null);
+    }
+
+    /// <summary>
+    /// The intermediates the plan crafts for these turn-ins (held materials first, then the cheaper of buying or
+    /// crafting each); the rest are cheaper to buy, so the Artisan list leaves them out.
+    /// </summary>
+    public HashSet<uint> CraftedIngredients(CraftCoster coster, IEnumerable<CraftNeed> needs)
+    {
+        var taken = new Dictionary<uint, int>();
+        var steps = new List<CraftStep>();
+        foreach (var n in needs.Where(n => n.Count > 0))  // the coster prices from its own snapshot: no lock
+            if (coster.TopRecipe(n.ItemId, n.ClassJobId) is { } r)
+                coster.Craft(r, n.Count, taken, steps);
+        return steps.Where(s => s.How == "craft" && s.Depth > 0).Select(s => s.Item).ToHashSet();
+    }
+}
+
+public static class Fmt
+{
+    /// <summary>"4:12" under a day, "2d 3h" beyond.</summary>
+    public static string Until(DateTime nowUtc, DateTime thenUtc)
+    {
+        var t = thenUtc - nowUtc;
+        if (t < TimeSpan.Zero) t = TimeSpan.Zero;
+        return t.TotalHours >= 24 ? $"{(int)t.TotalDays}d {t.Hours}h" : $"{(int)t.TotalHours}:{t.Minutes:00}";
+    }
+
+    public static string N(int n) => n.ToString("N0");
+
+    /// <summary>"3 hours ago", "6 days ago" for a Unix time.</summary>
+    public static string Ago(long unixSeconds)
+    {
+        var t = DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(unixSeconds);
+        if (t.TotalMinutes < 90) return $"{Math.Max(1, (int)t.TotalMinutes)} min ago";
+        if (t.TotalHours < 48) return $"{(int)t.TotalHours} hours ago";
+        return $"{(int)t.TotalDays} days ago";
+    }
+}
+
+/// <summary>Times the parts of one update; counts garbage collections that happened during it.</summary>
+internal sealed class SectionTimer
+{
+    private readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+    private readonly int gen2 = GC.CollectionCount(2), gen0 = GC.CollectionCount(0);
+    private readonly List<(string Name, double Ms)> parts = new();
+    private double last;
+
+    public double TotalMs => watch.Elapsed.TotalMilliseconds;
+
+    public void Mark(string name)
+    {
+        var t = watch.Elapsed.TotalMilliseconds;
+        parts.Add((name, t - last));
+        last = t;
+    }
+
+    public override string ToString() =>
+        string.Join(", ", parts.Where(p => p.Ms >= 1).Select(p => $"{p.Name} {p.Ms:0}"))
+        + $"; gc gen0 +{GC.CollectionCount(0) - gen0}, gen2 +{GC.CollectionCount(2) - gen2}";
+}

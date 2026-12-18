@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Checks Leve Mammet's leve table and phase maths outside the game. Not part of the plugin. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);LEVE_HARNESS</DefineConstants>
+    <DalamudLibPath>$(AppData)\XIVLauncher\addon\Hooks\dev\</DalamudLibPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\LeveMammet\LeveData.cs" />
+    <Compile Include="..\..\LeveMammet\Market.cs" />
+    <Compile Include="..\..\LeveMammet\Scorer.cs" />
+    <Compile Include="..\..\LeveMammet\CraftCost.cs" />
+    <Compile Include="..\..\LeveMammet\AllaganFilter.cs" />
+    <EmbeddedResource Include="..\..\LeveMammet\givers.json" LogicalName="LeveMammet.givers.json" />
+    <Compile Include="..\..\LeveMammet\Phases.cs" />
+    <Compile Include="..\..\LeveMammet\PlanFile.cs" />
+    <Compile Include="..\..\LeveMammet\Batch.cs" />
+    <Compile Include="..\..\LeveMammet\CraftList.cs" />
+    <Compile Include="..\..\LeveMammet\ArtisanList.cs" />
+    <Compile Include="..\..\LeveMammet\Materials.cs" />
+    <Compile Include="..\..\LeveMammet\PriceAge.cs" />
+    <Compile Include="..\..\LeveMammet\Vendors.cs" />
+    <Reference Include="Dalamud"><HintPath>$(DalamudLibPath)Dalamud.dll</HintPath></Reference>
+    <Reference Include="Lumina"><HintPath>$(DalamudLibPath)Lumina.dll</HintPath></Reference>
+    <Reference Include="Lumina.Excel"><HintPath>$(DalamudLibPath)Lumina.Excel.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>
