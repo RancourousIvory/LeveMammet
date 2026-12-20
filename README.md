@@ -144,7 +144,7 @@ Like Faded Copy Check, it finds where the tooltip text lives the first time you 
 
 The **Crafting** tab turns the turn-in items of tradecraft leves into a list import for the [Teamcraft](https://ffxivteamcraft.com) desktop app, an [Artisan](https://github.com/PunishXIV/Artisan) crafting list, or both.
 
-**Plan turn-ins from bag** lists every tradecraft leve you can hand in right now, for all crafters, up to your allowances and free journal slots (see [Ready to hand in](#ready-to-hand-in)). Each leve drops off as you hand it in. Below it are the turn-in items you hold that aren't in the plan, each with the reason: the leve is done, locked or above your level, you don't have enough, or the item is in your Armoury Chest or saddlebag.
+**Plan turn-ins from bag** lists every tradecraft leve you can hand in right now, for all crafters, up to the allowances you have (see [Ready to hand in](#ready-to-hand-in)). Each leve drops off as you hand it in. The game's journal holds 16 leves at a time, so a longer plan takes more than one round. Below it are the turn-in items you hold that aren't in the plan, each with the reason: the leve is done, locked or above your level, you don't have enough, or the item is in your Armoury Chest or saddlebag.
 
 To make a list:
 

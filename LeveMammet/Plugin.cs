@@ -660,14 +660,14 @@ public sealed class Plugin : IDalamudPlugin
         .ToDictionary(t => t.Leve.Id);
 
     /// <summary>
-    /// What to hand in right now from your bags, every crafter, for the allowances and journal slots you have; and the
-    /// turn-in items you hold that it leaves out.
+    /// What to hand in right now from your bags, every crafter, for all the allowances you have; and the turn-in items you
+    /// hold that it leaves out. The journal's 16 slots don't limit it: they free up again as you hand leves in.
     /// </summary>
     public (Batch Plan, List<LeftOut> LeftOut) BuildBagPlan()
     {
         var snap = State.Snapshot(Data);
         var ready = ReadyNow(snap);
-        var planned = TurnIns.Fit(ready, State.Allowances, Batcher.JournalMax - State.Journal.Count);
+        var planned = TurnIns.Fit(ready, State.Allowances);
         return (Batcher.FromBag(Plan, ready, planned),
             TurnIns.NotPlanned(Data, snap, ready, planned, Config.Skipped.Keys.ToHashSet(), State.Elsewhere));
     }

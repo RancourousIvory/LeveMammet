@@ -98,10 +98,10 @@ public static class TurnIns
     }
 
     /// <summary>
-    /// The ready leves to do now: every one in the journal, then new ones in order while the allowances and the free
-    /// journal slots last.
+    /// The ready leves to do now: every one in the journal, then new ones in order while the allowances last.
     /// </summary>
-    public static List<TurnIn> Fit(IEnumerable<TurnIn> ready, int allowances, int room)
+    /// <param name="room">Also stop at this many new leves (today's leves: the free journal slots).</param>
+    public static List<TurnIn> Fit(IEnumerable<TurnIn> ready, int allowances, int room = int.MaxValue)
     {
         var fit = new List<TurnIn>();
         foreach (var t in ready)
@@ -143,7 +143,7 @@ public static class TurnIns
             var l = open.FirstOrDefault(p.CanTake) ?? open[0];
             string why;
             if (readyItems.Contains(g.Key))
-                why = "ready, but no allowance or journal slot left for it";
+                why = "ready, but no allowance left for it";
             else if (!p.IsUnlocked(l.Id))
                 why = $"{l.Name}: its levemete isn't open to you yet";
             else if (!p.CanTake(l))

@@ -273,11 +273,13 @@ public sealed class MainWindow : ThemedWindow
             bagPlanFor = plugin.State.ReadUtc;
             (bagPlan, var leftOut) = plugin.BuildBagPlan();
             bagSummary = $"{bagPlan.Rows.Count()} leves ready, {bagPlan.NewAllowances} of your {plugin.State.Allowances} allowances" +
-                         (bagPlan.MoreReady > 0 ? $"; {bagPlan.MoreReady} more ready when you have allowances and journal slots" : "");
+                         (bagPlan.MoreReady > 0 ? $"; {bagPlan.MoreReady} more ready when you have the allowances" : "");
             bagLeftOut = leftOut.Select(x => $"{x.Item}: {x.Why}").ToList();
         }
         ImGui.TextColored(Widget.Grey, "Grouped by levemete, most XP per allowance first. Right-click a leve to skip it until the next allowances.");
         ImGui.TextColored(Widget.Green, bagSummary);
+        if (bagPlan.NewAllowances > 0 && bagPlan.Rows.Count() > Batcher.JournalMax)
+            ImGui.TextColored(Widget.Grey, $"The journal holds {Batcher.JournalMax} leves at a time: hand some in, then accept more.");
         ImGui.BeginChild("bagplan", Vector2.Zero, true);
         if (bagPlan.IsEmpty)
             ImGui.TextColored(Widget.Grey, "Nothing in your bags can be handed in for a leve you can take now.");

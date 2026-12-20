@@ -91,7 +91,11 @@ static class TurnInCheck
                 Phases.Compute(data, snap)[2], 40, [], 6, none, order);
             Expect(two.Rows.Count() == 6 && two.Rows.Count(r => r.Ready != null) is >= 2 and < 6, "with a few ready, the phase's own leves fill the rest");
 
-            var fit = TurnIns.Fit(ready, 14, Batcher.JournalMax);
+            var all = TurnIns.Fit(ready, 100);
+            Expect(all.Count == ready.Count || all.Sum(t => t.Leve.Cost) > 100 - ready.Max(t => t.Leve.Cost), $"100 allowances: the bag plan has {all.Count} of {ready.Count} ready leves");
+            Expect(all.Count > Batcher.JournalMax, "  more than the journal's 16 slots");
+            Expect(TurnIns.Fit(ready, 20).Sum(t => t.Leve.Cost) == 20, "20 allowances: the plan uses all 20");
+            var fit = TurnIns.Fit(ready, 14);
             var bagPlan = Batcher.FromBag(plan, ready, fit);
             Expect(bagPlan.NewAllowances <= 14 && bagPlan.Rows.Count() == fit.Count, $"14 allowances: bag plan has {fit.Count} leves for {bagPlan.NewAllowances}");
             Expect(bagPlan.Groups.Select(g => (g.Anchor.Levemete, g.Anchor.Map)).Distinct().Count() == bagPlan.Groups.Count, "each levemete listed once");
