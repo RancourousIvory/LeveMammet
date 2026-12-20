@@ -3,7 +3,7 @@
     "Author": "RancourousIvory",
     "Name": "Leve Mammet",
     "InternalName": "LeveMammet",
-    "AssemblyVersion": "0.1.0.2",
+    "AssemblyVersion": "0.1.0.3",
     "Description": "Shows leve allowances, the time to the next three, and which phase of the leve achievement plan you're on (unique battlecraft, company leves, every tradecraft and fieldcraft leve per class, ten (L) leves per class, then Payroll), worked out from the leves the game says you've finished.\n\nAlso picks today's leves with gil and a buy list, orders tradecraft leves to clear out materials you hold, adds a leve line to item tooltips, and exports crafting lists for Teamcraft and Artisan.\n\nNetwork use: market prices for your data center and home world are downloaded from Universalis.\n\nOptional, off by default: update a list in Allagan Tools of leve materials you no longer need. This unloads Allagan Tools for a moment and edits its config file.\n\nEnglish game clients only for now.",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/RancourousIvory/LeveMammet",
@@ -25,11 +25,11 @@
     "LoadPriority": 0,
     "Punchline": "Your leve plan and allowances in a small widget.",
     "AcceptsFeedback": true,
-    "DownloadLinkInstall": "https://github.com/RancourousIvory/LeveMammet/releases/download/v0.1.0.2/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/RancourousIvory/LeveMammet/releases/download/v0.1.0.2/latest.zip",
-    "DownloadLinkTesting": "https://github.com/RancourousIvory/LeveMammet/releases/download/v0.1.0.2/latest.zip",
+    "DownloadLinkInstall": "https://github.com/RancourousIvory/LeveMammet/releases/download/v0.1.0.3/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/RancourousIvory/LeveMammet/releases/download/v0.1.0.3/latest.zip",
+    "DownloadLinkTesting": "https://github.com/RancourousIvory/LeveMammet/releases/download/v0.1.0.3/latest.zip",
     "IsHide": false,
     "IsTestingExclusive": false,
-    "LastUpdate": 1797777166
+    "LastUpdate": 1797777934
   }
 ]
