@@ -57,7 +57,7 @@ public sealed class Plugin : IDalamudPlugin
 
     /// <summary>What a scoring depends on besides the prices; leves are scored again when this changes.</summary>
     private readonly record struct ScoreKey(string DataCenter, string HomeWorld, bool Valid, int HubsDone, long HubSum,
-        int CrafterLevels, int HoldingsVersion, bool Counted);
+        int CrafterLevels, int HoldingsVersion, bool Counted, RepeatMode Repeat);
 
     private ScoreKey scoredFor;
     private bool refreshNow;
@@ -246,7 +246,7 @@ public sealed class Plugin : IDalamudPlugin
                 UpdateMaterials(snap);
                 timer.Mark("materials");
                 Batch = Batcher.Build(Data, Plan, snap, Current, State.Allowances, State.Journal,
-                    Config.BatchSize, SkippedNow(now), TradeOrder);
+                    Config.BatchSize, SkippedNow(now), TradeOrder, Repeats(snap));
                 timer.Mark("batch");
             }
             readFailed = false;
@@ -372,9 +372,9 @@ public sealed class Plugin : IDalamudPlugin
             batchStepsKey = "";
             return;
         }
-        var groups = Batch.Rows.Where(r => r.Ready == null && r.Plan is { Crafted: true, ItemId: not null })
+        var groups = Batch.Rows.Where(r => r.Plan is { Crafted: true, ItemId: not null })
             .GroupBy(r => r.Plan!.ItemId!.Value)
-            .Select(g => (Item: g.Key, Leve: g.First().Leve, Short: g.Sum(r => r.Need) - g.First().Have))
+            .Select(g => (Item: g.Key, Leve: g.First().Leve, Short: Batcher.Short(g)))
             .Where(g => g.Short > 0).ToList();
         var key = string.Join(",", groups.Select(g => $"{g.Item}:{g.Short}")) + "|" + Plan.Doc?.Meta.BuiltAt;
         if (key == batchStepsKey)
@@ -424,7 +424,7 @@ public sealed class Plugin : IDalamudPlugin
             crafterLevels = hash.ToHashCode();
         }
         var key = new ScoreKey(Config.DataCenter, Config.HomeWorld, State.Valid, State.Valid ? State.HubsDone.Count : 0, hubs,
-            crafterLevels, Holdings.Version, Holdings.Pass > 0);
+            crafterLevels, Holdings.Version, Holdings.Pass > 0, Config.RepeatTurnIns);
         if (!Prices.Changed && key == scoredFor && Plan.Doc != null)
             return;
         Prices.Changed = false;
@@ -436,6 +436,7 @@ public sealed class Plugin : IDalamudPlugin
         var recipes = Recipes;
         var vendors = vendorPrices;
         var (dc, home) = (Config.DataCenter, Config.HomeWorld);
+        var (repeat, cap) = (Config.RepeatTurnIns, State.LevelCap);
         // Scored on a copy, so neither this thread nor the price fetch waits on the other while scoring runs, and the
         // coster it returns keeps pricing from that same copy.
         MarketStore store;
@@ -445,7 +446,8 @@ public sealed class Plugin : IDalamudPlugin
         {
             var coster = levels == null ? null
                 : new CraftCoster(recipes, store, vendors, c => levels.GetValueOrDefault(c), held);
-            return (Scorer.Score(Data, store, vendors, locked, dc, home, DateTimeOffset.UtcNow, coster), coster);
+            return (Scorer.Score(Data, store, vendors, locked, dc, home, DateTimeOffset.UtcNow, coster,
+                l => RepeatRule.Fixed(repeat, l, levels?.GetValueOrDefault(l.ClassJobId) ?? 0, cap)), coster);
         });
     }
 
@@ -471,12 +473,13 @@ public sealed class Plugin : IDalamudPlugin
     {
         // Keyed on the plan's turn-in counts, not its build time: every re-score has a new build time, and this index
         // is rebuilt on the game's thread.
-        var key = $"{Config.CountLargeLeves}|{TurnInsKey()}|{string.Join(",", LeveData.Crafters.Select(c => snap.ClassLevel(c)))}";
+        var key = $"{Config.CountLargeLeves}|{Config.RepeatTurnIns}|{TurnInsKey()}|{string.Join(",", LeveData.Crafters.Select(c => snap.ClassLevel(c)))}";
         if (materialsDirty || Materials == null || key != materialsKey)
         {
+            var repeats = Repeats(snap);
             Materials = MaterialIndex.Build(Recipes,
                 Data.Leves.Where(l => l.Kind == LeveKind.Trade && (Config.CountLargeLeves || !l.Large)),
-                l => !snap.IsDone(l.Id), l => 1 + (Plan[l.Id]?.ExtraTurnIns ?? 0), snap.ClassLevel);
+                l => !snap.IsDone(l.Id), repeats.Wanted, snap.ClassLevel);
             Holdings.Watch(Materials.Users.Keys.Concat(Materials.DoneUsers.Keys).Concat(IngredientItems));
             materialsDirty = false;
             materialsKey = key;
@@ -634,6 +637,9 @@ public sealed class Plugin : IDalamudPlugin
         mainWindow.Toggle();
     }
 
+    private Dictionary<uint, PlanRow> TodayRows() =>
+        Batch?.Rows.Where(r => r.Plan != null).ToDictionary(r => r.Leve.Id, r => r.Plan!) ?? new();
+
     /// <summary>Tradecraft leves (with how many times each) for a crafting list scope: 0 today, 1 one crafter, 2 all.</summary>
     public List<(LeveInfo Leve, int Times)> CraftLeves(int scope, uint classJob)
     {
@@ -648,15 +654,27 @@ public sealed class Plugin : IDalamudPlugin
         return CraftPlanner.PickLeves(candidates, State.Journal, CraftLeveCap, Plan, TradeOrder, ReadyNow(snap));
     }
 
-    private List<TurnIn> ReadyNow(PlayerSnapshot snap) => TurnIns.Ready(Data, snap, State.Journal, Config.Skipped.Keys.ToHashSet());
+    private List<TurnIn> ReadyNow(PlayerSnapshot snap) =>
+        TurnIns.Ready(Data, snap, State.Journal, Config.Skipped.Keys.ToHashSet(), Repeats(snap));
+
+    /// <summary>How many turn-ins each leve should get, from the repeat setting and your levels.</summary>
+    private RepeatRule Repeats(PlayerSnapshot snap) => new(Config.RepeatTurnIns, Plan, snap.ClassLevel, snap.LevelCap);
+
+    /// <summary>Changes the repeat setting; the lists follow on the next frame, the gil once the leves are scored again.</summary>
+    public void SetRepeatMode(RepeatMode mode)
+    {
+        Config.RepeatTurnIns = mode;
+        Config.Save();
+        lastRead = DateTime.MinValue;
+    }
 
     /// <summary>
-    /// Leves a crafting list has nothing left to make for: today's ready ones, or for the other lists the ones you hold
-    /// every planned turn-in for.
+    /// What you already hold for a crafting list's leves, so it only makes the missing turn-ins: today's ready rows, or
+    /// every ready leve for the other lists.
     /// </summary>
     private Dictionary<uint, TurnIn> CoveredLeves(int scope, PlayerSnapshot snap) => (scope == 0
             ? Batch?.Rows.Select(r => r.Ready).OfType<TurnIn>() ?? []
-            : ReadyNow(snap).Where(t => t.Times >= 1 + (Plan[t.Leve.Id]?.ExtraTurnIns ?? 0)))
+            : ReadyNow(snap))
         .ToDictionary(t => t.Leve.Id);
 
     /// <summary>
@@ -680,7 +698,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         var snap = State.Snapshot(Data);
         var needs = CraftPlanner.NeedsFor(CraftLeves(scope, classJob), Plan, Config.CraftHqWithoutPlan, Config.CraftOnlyCraftIt,
-            Config.CraftSubtractCarried ? CoveredLeves(scope, snap) : null);
+            Config.CraftSubtractCarried ? CoveredLeves(scope, snap) : null, Repeats(snap), scope == 0 ? TodayRows() : null);
         Func<uint, bool, int> have = Config.CraftSubtractCarried ? snap.ItemCount : (_, _) => 0;
         return CraftPlanner.Build(Recipes, needs, snap.ClassLevel, have);
     }
@@ -691,7 +709,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         var snap = State.Snapshot(Data);
         var needs = CraftPlanner.NeedsFor(CraftLeves(scope, classJob), Plan, Config.CraftHqWithoutPlan, Config.CraftOnlyCraftIt,
-            Config.CraftSubtractCarried ? CoveredLeves(scope, snap) : null);
+            Config.CraftSubtractCarried ? CoveredLeves(scope, snap) : null, Repeats(snap), scope == 0 ? TodayRows() : null);
         Func<uint, bool, int> have = Config.CraftSubtractCarried ? snap.ItemCount : (_, _) => 0;
         var withIntermediates = intermediates ?? Config.ArtisanIntermediates;
         return ArtisanPlan.Build(Recipes, needs, snap.ClassLevel, have, withIntermediates,

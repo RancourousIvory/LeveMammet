@@ -28,6 +28,9 @@ public class Configuration : IPluginConfiguration
 
     /// <summary>Allowances to plan per session, including leves already in the journal.</summary>
     public int BatchSize { get; set; } = 6;
+
+    /// <summary>Leves that take several turn-ins: do them all for XP, or one for the achievement.</summary>
+    public RepeatMode RepeatTurnIns = RepeatMode.MaxXp;
     public bool WidgetShowBatch = true;
     public bool WidgetShowShopping = true;
 

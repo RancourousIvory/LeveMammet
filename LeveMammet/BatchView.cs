@@ -129,7 +129,7 @@ public sealed class BatchView(Plugin plugin, bool detailed, bool bagOnly = false
         if (r.Count.Length > 0)
         {
             ImGui.SameLine();
-            ImGui.TextColored(r.Row.Short ? Widget.Amber : Widget.Green, r.Count);
+            ImGui.TextColored(r.Row.Short || r.Row.Ready is { Missing: > 0 } ? Widget.Amber : Widget.Green, r.Count);
         }
     }
 
@@ -194,7 +194,8 @@ public sealed class BatchView(Plugin plugin, bool detailed, bool bagOnly = false
             return new RowText
             {
                 Row = r, Title = $"Lv {r.Leve.Level,3}  {r.Leve.Name}{(r.Leve.Large ? " (L)" : "")}",
-                Item = $"{LeveData.Abbr(r.Leve.ClassJobId)} {t.Quality}", Count = "in bag" + (t.MaxTimes > 1 ? $" {t.Times}/{t.MaxTimes}" : ""),
+                Item = $"{LeveData.Abbr(r.Leve.ClassJobId)} {t.Quality}", // Short enough to stay clear of the gil column.
+                Count = t.More > 0 ? $"{t.Times}/{t.Times + t.Missing}, {t.More} short" : "in bag" + (t.Times > 1 ? $" {t.Times}/{t.Times}" : ""),
                 Gross = detailed ? $"{Fmt.N(t.Gil)} gil" : "", Net = detailed ? (t.Xp > 0 ? $"{t.Xp:N0} XP" : "max level") : "",
             };
         }
@@ -310,7 +311,8 @@ public sealed class BatchView(Plugin plugin, bool detailed, bool bagOnly = false
                    + (r.State == RowState.InJournal ? "\nIn your journal" : "");
         if (r.Ready is { } t)
             text += $"\n\nReady: hand in {t.Quality} {l.TurnInName} from your bags" +
-                    (t.MaxTimes > 1 ? $" ({t.Times} of {t.MaxTimes} turn-ins)" : "") +
+                    (t.MaxTimes > 1 ? $" ({t.Times} of the {t.MaxTimes} turn-ins it allows)" : "") +
+                    (t.Missing > 0 ? $"\n{t.More} more {(t.MoreHq ? "HQ " : "")}would fill the other {t.Missing}. Handing in now gives those up." : "") +
                     $"\nPays {Fmt.N(t.Gil)} gil and {(t.Xp > 0 ? $"{t.Xp:N0} XP" : "no XP (at the level cap)")}";
         else if (r.Plan is { } p)
         {

@@ -62,12 +62,21 @@ Locked leves are also kept off the gil list.
 
 What to do with the allowances you have now. Leves already in your journal come first. Then come tradecraft leves you can **hand in right now** with what's in your bags, whatever the phase, and then new leves from the current phase, up to **Allowances per session** (default 6; 10 in phase 5, where an (L) leve costs 10).
 
+### Repeat turn-ins: Max XP or Achievement only
+
+Some tradecraft leves take 3 turn-ins on one allowance, and some (L) leves take 6. The **Repeat turn-ins** choice on the Today and Crafting tabs says what you want from them. It's one setting for today's leves, the bag plan, the Teamcraft and Artisan lists, the buy list and the material order.
+
+- **Max XP** (default): every turn-in the leve allows. When you hold only some of them, the row turns amber and says how many items are short (`1/3, 6 short`), because handing in early gives up the rest. The crafting and buy lists include the missing ones. A crafter at the level cap gets no XP, so there only the extra turn-ins that pay are planned; finished items no other leve wants are still handed in.
+- **Achievement only:** one turn-in per leve. NQ items go first, and the rest of what you hold stays free for other leves.
+
+Whether the plan buys, crafts HQ or crafts NQ is still decided by gil. So is the gil list (phase 6), whichever you choose.
+
 ### Ready to hand in
 
 A tradecraft leve is ready when your bags hold enough of its item, in either quality, for at least one turn-in, and you can take it now. Today's leves, the crafting lists and **Plan turn-ins from bag** (Crafting tab) all use the same check.
 
 - Ready leves are ranked by XP per allowance (HQ pays double; every turn-in you hold counts), then gil per allowance. A class at the level cap gets no XP, so there gil decides. The list is grouped by levemete, the best leve's levemete first.
-- HQ items are handed in first. One turn-in is never made up of both qualities.
+- HQ items are handed in first (NQ first with **Achievement only**, below). One turn-in is never made up of both qualities.
 - When two leves want the same item, it's only counted for one of them.
 - Only the four inventory bags count. Items in the Armoury Chest or saddlebag have to be moved to your bags first; the bag plan lists those.
 - Ready rows show `in bag`, with what handing them in pays. When more are ready than fit in the session, **Show them all** opens the full plan.
@@ -80,7 +89,7 @@ A tradecraft leve is ready when your bags hold enough of its item, in either qua
 | 5 | The focus class's (L) leves, cheapest (best net gil) first |
 | 6 | The best leve on the plan's gil list that your class level allows, repeated for every allowance in the session |
 
-Every other row shows the level, name, turn-in quality and count (`HQ ×3`, including profitable repeat turn-ins), and how many you carry (`1/3`, amber when short). HQ turn-ins count only HQ items; NQ ones count both. Hover a row for gil, market price and sales per day; right-click to skip it until the next allowances.
+Every other row shows the level, name, turn-in quality and count (`HQ ×3`, including the repeat turn-ins), and how many you carry (`1/3`, amber when short). HQ turn-ins count only HQ items; NQ ones count both. Hover a row for gil, market price and sales per day; right-click to skip it until the next allowances.
 
 Below the rows, the buy list: **Buy** `2× HQ Gateau au Chocolat ≈ 631 each on Jenova · Siren 4,500` (cheapest world on the data center, then your home world's price), **Craft** for "craft it" items, **Catch** for Fisher leves. Hover for the price date.
 
@@ -89,13 +98,13 @@ Below the rows, the buy list: **Buy** `2× HQ Gateau au Chocolat ≈ 631 each on
 The plugin scores every leve itself (`Scorer.cs`, a port of leve-plan's `update.py`). For each tradecraft leve:
 - It uses the cheapest listings that cover the turn-in, or the median of recent sales when nothing is listed.
 - It compares HQ (double gil) with NQ, and uses an NPC vendor instead of the market's NQ when the vendor is cheaper.
-- It counts the repeat turn-ins worth doing, gives net and Payroll gil per allowance, and flags "craft it".
+- It counts the repeat turn-ins your [setting](#repeat-turn-ins-max-xp-or-achievement-only) asks for (for the gil list and crafters at the level cap, the ones that pay), gives net and Payroll gil per allowance, and flags "craft it".
 
 - **Crafting:** it also prices crafting the turn-in item. It uses the leve's own crafter's recipe, if your level allows.
   - Each ingredient comes from what you hold first, free: bags, saddlebag, crystals and retainers (through Allagan Tools).
   - The rest come from the cheapest of the market (either quality), an NPC vendor, or crafting it, all the way down.
   - When crafting nets more than buying, the leve is "craft": its cost is the bought ingredients.
-  - A craft counts as HQ only when your crafter is 10+ levels above the recipe. Then repeat turn-ins are crafted too, when each extra one still pays.
+  - A craft counts as HQ only when your crafter is 10+ levels above the recipe. Where gil decides the repeats, they're crafted too when each extra one still pays.
   - Ingredient prices (977 items) are fetched on the data center with the turn-ins: about 10 more requests per refresh.
 
 The gil list is the 12 best one-allowance tradecraft leves you can take that sell at least 10 a day. Because you'd repeat a gil-list leve every day, it's ranked on crafting with **nothing** held. Each leve's own row counts everything you hold as free.
@@ -274,6 +283,7 @@ dotnet run -c Release --project tests/LeveHarness
 
 | Flag | Checks |
 |---|---|
+| `--repeats` | Both repeat turn-in settings on a made-up bag: turn-in counts, XP and gil against the raw sheets, and that crafting the list lets every leve be handed in in full. `--turnin` runs it on your own bag too |
 | `--turnin <file>` | What can be handed in from a saved bag, against the raw CraftLeve sheet. The bag file is your own and isn't in the repository: `{"items":[{"id":1603,"hq":true,"qty":3,"place":"bags"}],"undone":[148]}`, where `undone` takes leves off the made-up done set |
 | `--parity` | Plugin scorer vs leve-plan's `update.py` on the same files (`fixtures/plan_update_py.json`): all 1,740 rows, 25 fields, and the gil list identical. Game vendor prices vs XIVAPI: identical |
 | `--prices` | Stale count shown = items fetched: 15/15 |

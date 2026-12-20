@@ -66,6 +66,14 @@ if (args.Contains("--allagan"))
         args.SkipWhile(a => a != "--allagan").Skip(1).FirstOrDefault() ?? Path.Combine(Path.GetTempPath(), "levemammet-allagan"));
     return;
 }
+if (args.Contains("--repeats"))
+{
+    using var made = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(planData, "game_done.json")));
+    var gdr = new GameData(sqpack);
+    Environment.ExitCode = RepeatCheck.Run(gdr, data, new LuminaSheets(gdr), planData, made.RootElement.GetProperty("characters")
+        .EnumerateObject().First().Value.GetProperty("done").EnumerateArray().Select(e => e.GetUInt32()).ToHashSet());
+    return;
+}
 if (args.Contains("--turnin"))
 {
     // Needs a saved bag of your own; none is kept in git.

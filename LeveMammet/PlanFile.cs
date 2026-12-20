@@ -81,13 +81,13 @@ public sealed class PlanRow
     /// <summary>"Craft it": crafting is cheaper than buying (with no ingredient prices: the market price is far above the reward).</summary>
     [JsonPropertyName("craft")] public bool CraftIt { get; set; }
 
-    /// <summary>Extra (repeat) turn-ins worth doing on this allowance.</summary>
+    /// <summary>Extra (repeat) turn-ins to do on this allowance: the ones that pay, or what the repeat setting asks for.</summary>
     [JsonPropertyName("xt")] public int ExtraTurnIns { get; set; }
 
     public bool Hq => Mode == "HQ";
     public bool HasItem => ItemId is > 0 && Qty > 0;
 
-    /// <summary>Items needed for one allowance of this leve, including the profitable repeats.</summary>
+    /// <summary>Items needed for one allowance of this leve, including the repeats.</summary>
     public int ItemsNeeded => HasItem ? Qty * (1 + ExtraTurnIns) : 0;
 }
 
@@ -110,6 +110,9 @@ public sealed class PlanDoc
 
     /// <summary>Best leves to repeat for gil, best first.</summary>
     [JsonPropertyName("spam")] public List<uint> Spam { get; set; } = new();
+
+    /// <summary>The gil list's rows with repeats chosen by gil, when <see cref="Rows"/> has them chosen for XP or credit.</summary>
+    [JsonIgnore] public Dictionary<uint, PlanRow> GilRows { get; set; } = new();
     [JsonPropertyName("meta")] public PlanMeta Meta { get; set; } = new();
 }
 
@@ -132,6 +135,9 @@ public sealed class PlanFile
     private DateTime lastCheck;
 
     public PlanRow? this[uint leveId] => ById.GetValueOrDefault(leveId);
+
+    /// <summary>A leve's row when it's repeated for gil (phase 6).</summary>
+    public PlanRow? ForGil(uint leveId) => Doc?.GilRows.GetValueOrDefault(leveId) ?? this[leveId];
 
     /// <summary>Uses a plan built in memory (the plugin's own Scorer).</summary>
     public void Set(PlanDoc doc)

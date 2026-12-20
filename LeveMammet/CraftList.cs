@@ -60,8 +60,9 @@ public sealed class RecipeData
     }
 }
 
-/// <summary>An item a leve needs turned in.</summary>
-public sealed record CraftNeed(uint ItemId, int Count, bool Hq, uint ClassJobId, string Leve);
+/// <summary>An item a leve needs turned in. <see cref="HeldNq"/>: NQ ones you hold that go to this leve, which count even
+/// where the rest should be HQ.</summary>
+public sealed record CraftNeed(uint ItemId, int Count, bool Hq, uint ClassJobId, string Leve, int HeldNq = 0);
 
 /// <summary>One turn-in item for the list: how many to make (after what you carry) and for which leves.</summary>
 public sealed record CraftLine(RecipeInfo Recipe, string Item, int Needed, int Have, bool Hq, bool AboveLevel, List<string> Leves)
@@ -136,7 +137,7 @@ public static class CraftPlanner
                 continue;
             }
             var hq = g.Any(n => n.Hq);
-            var carried = hq ? have(g.Key, true) : have(g.Key, false) + have(g.Key, true);
+            var carried = hq ? have(g.Key, true) + g.Sum(n => n.HeldNq) : have(g.Key, false) + have(g.Key, true);
             lines.Add(new CraftLine(r, recipes.Name(g.Key), g.Sum(n => n.Count), carried, hq,
                 classLevel(r.ClassJobId) < r.Level, g.Select(n => n.Leve).ToList()));
         }
@@ -214,26 +215,30 @@ public static class CraftPlanner
         return (Avg(first), Avg(second));
     }
 
-    /// <param name="ready">Leves whose turn-ins you already hold: what you hold counts in either quality, so nothing is
-    /// crafted for them.</param>
+    /// <param name="ready">Leves you can already hand in: the turn-ins you hold count in either quality, so only the
+    /// missing ones are crafted.</param>
+    /// <param name="rows">The plan rows to use instead of <paramref name="plan"/>'s (today's leves, where the gil leve has its own).</param>
     public static List<CraftNeed> NeedsFor(IEnumerable<(LeveInfo Leve, int Times)> leves, PlanFile plan, bool hqWithoutPlan,
-        bool onlyCraftIt, IReadOnlyDictionary<uint, TurnIn>? ready = null)
+        bool onlyCraftIt, IReadOnlyDictionary<uint, TurnIn>? ready = null, RepeatRule? rule = null,
+        IReadOnlyDictionary<uint, PlanRow>? rows = null)
     {
         var list = new List<CraftNeed>();
         foreach (var (l, times) in leves)
         {
             if (l.Kind != LeveKind.Trade || l.TurnInItem == 0 || l.TurnInQty == 0)
                 continue;
-            var p = plan[l.Id];
+            var p = rows?.GetValueOrDefault(l.Id) ?? plan[l.Id];
             if (onlyCraftIt && p?.CraftIt != true)
                 continue;
+            var turnIns = rule == null || !ReferenceEquals(p, plan[l.Id]) ? 1 + (p?.ExtraTurnIns ?? 0) : rule.Wanted(l);
+            var hq = p != null && p.Mode is "HQ" or "NQ" ? p.Hq : hqWithoutPlan;
             if (ready != null && ready.TryGetValue(l.Id, out var t))
             {
-                list.Add(new CraftNeed(l.TurnInItem, t.Items, false, l.ClassJobId, l.Name));
+                var missing = Math.Max(0, turnIns - t.Times);
+                list.Add(new CraftNeed(l.TurnInItem, (t.Times + missing) * l.TurnInQty, missing > 0 && hq, l.ClassJobId, l.Name,
+                    t.NqTimes * l.TurnInQty));
                 continue;
             }
-            var turnIns = 1 + (p?.ExtraTurnIns ?? 0);
-            var hq = p != null && p.Mode is "HQ" or "NQ" ? p.Hq : hqWithoutPlan;
             list.Add(new CraftNeed(l.TurnInItem, l.TurnInQty * turnIns * times, hq, l.ClassJobId, l.Name));
         }
         return list;

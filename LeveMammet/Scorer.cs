@@ -18,13 +18,16 @@ public static class Scorer
     /// <param name="locked">Leves this character can't take yet (kept off the gil list); null: none.</param>
     /// <param name="coster">Prices crafting from ingredients (held ones free); null: update.py's rule instead
     /// (buy, and flag "craft it" when the price is far above the reward and it hardly sells).</param>
+    /// <param name="turnIns">How many turn-ins a leve must get whatever they cost (<see cref="RepeatRule"/>), or null where
+    /// gil decides. The gil list always goes by gil.</param>
     public static PlanDoc Score(LeveData data, MarketStore market, IReadOnlyDictionary<uint, int> vendors,
-        IReadOnlySet<uint>? locked, string dataCenter, string homeWorld, DateTimeOffset now, CraftCoster? coster = null)
+        IReadOnlySet<uint>? locked, string dataCenter, string homeWorld, DateTimeOffset now, CraftCoster? coster = null,
+        Func<LeveInfo, int?>? turnIns = null)
     {
         var rows = new List<PlanRow>();
         foreach (var l in data.Leves.OrderBy(l => l.Id))
         {
-            var row = Row(data, l, market, vendors, coster);
+            var row = Row(data, l, market, vendors, coster, turnIns?.Invoke(l));
             if (row != null)
                 rows.Add(row);
         }
@@ -32,9 +35,9 @@ public static class Scorer
         // The gil list repeats one leve every day, so held materials would soon run out: rank it on crafting
         // with nothing held.
         var ranked = rows;
-        if (coster is { Held.Count: > 0 })
+        if (turnIns != null || coster is { Held.Count: > 0 })
         {
-            var bare = coster.WithoutHeld();
+            var bare = coster?.WithoutHeld();
             ranked = data.Leves.OrderBy(l => l.Id).Select(l => Row(data, l, market, vendors, bare)).OfType<PlanRow>().ToList();
         }
         var spam = ranked.Where(x => x.Kind == "Tradecraft" && x.Cost == 1 && !(locked?.Contains(x.Id) ?? false)
@@ -49,6 +52,8 @@ public static class Scorer
             Schema = 1,
             Rows = rows,
             Spam = spam,
+            GilRows = turnIns == null ? new()
+                : spam.Select(id => Row(data, data.ById[id], market, vendors, coster)).OfType<PlanRow>().ToDictionary(x => x.Id),
             Meta = new PlanMeta
             {
                 DataCenter = dataCenter,
@@ -60,7 +65,8 @@ public static class Scorer
         };
     }
 
-    private static PlanRow? Row(LeveData data, LeveInfo l, MarketStore market, IReadOnlyDictionary<uint, int> vendors, CraftCoster? coster)
+    private static PlanRow? Row(LeveData data, LeveInfo l, MarketStore market, IReadOnlyDictionary<uint, int> vendors,
+        CraftCoster? coster, int? turnIns = null)
     {
         var kind = l.Kind switch
         {
@@ -80,10 +86,11 @@ public static class Scorer
             r.Item = l.TurnInName;
             var q = l.TurnInQty;
             r.Qty = q;
+            r.ExtraTurnIns = (turnIns ?? 1) - 1;
             var key = l.TurnInItem.ToString();
             var p = market.Dc.GetValueOrDefault(key);
-            var (nq, _) = UnitPrice(p, false, q);
-            var (hq, hqAv) = UnitPrice(p, true, q * r.TurnIns);
+            var (nq, _) = UnitPrice(p, false, q * (turnIns ?? 1));
+            var (hq, hqAv) = UnitPrice(p, true, q * (turnIns ?? r.TurnIns));
             // NPC vendors sell NQ, as many as you like: use them when cheaper than the market's NQ.
             int? vendor = vendors.TryGetValue(l.TurnInItem, out var vp) ? vp : null;
             r.VendorPrice = vendor;
@@ -101,7 +108,13 @@ public static class Scorer
                 var best = opts.MaxBy(o => o.Net);  // first of equals, as Python's max
                 double extra = 0;
                 var extraN = 0;
-                if (hq != null && r.TurnIns > 1)
+                if (turnIns is { } settled)
+                {
+                    // The number is settled: every turn-in in the better quality, paying or not.
+                    extraN = settled - 1;
+                    extra = best.Net * extraN;
+                }
+                else if (hq != null && r.TurnIns > 1)
                 {
                     var per = 2.0 * g - hq.Value * q;
                     if (per > 0)
@@ -112,7 +125,7 @@ public static class Scorer
                 }
                 var isHq = best.Mode == "HQ";
                 // The same quality and amount bought on the home world only (null: nothing listed or sold there).
-                var (home, _) = UnitPrice(market.Home.GetValueOrDefault(key), isHq, q * (isHq ? r.TurnIns : 1));
+                var (home, _) = UnitPrice(market.Home.GetValueOrDefault(key), isHq, q * (turnIns ?? (isHq ? r.TurnIns : 1)));
                 r.HomeUnitCost = home is { } h ? (int)Math.Round(h) : null;
                 r.BuyWorld = CheapestWorld(p, isHq);
                 r.Source = fromVendor && !isHq ? "vendor" : "market";
@@ -125,7 +138,7 @@ public static class Scorer
                 r.UnitCost = (int)Math.Round(best.Unit);
                 r.Net = (int)Math.Round(best.Net + extra);
                 r.ExtraTurnIns = extraN;
-                r.Gross = (int)Math.Round((double)(isHq ? 2 : 1) * g + 2.0 * g * extraN);
+                r.Gross = (int)Math.Round((double)(isHq ? 2 : 1) * g + (isHq || turnIns == null ? 2.0 : 1.0) * g * extraN);
                 r.Velocity = Math.Round((p?.HqSaleVelocity ?? 0) + (p?.NqSaleVelocity ?? 0), 1);
             }
             // When the item was last fetched, and when a player last uploaded its market (Unix seconds).
@@ -136,7 +149,7 @@ public static class Scorer
                 // "Craft it": the market price is far above the reward and it hardly sells.
                 r.CraftIt = r.UnitCost is { } u && (long)u * q > 6L * Math.Max(g, 1) && (r.Velocity ?? 0) < 1;
             else
-                PriceCraft(r, l, g, q, coster);
+                PriceCraft(r, l, g, q, coster, turnIns);
         }
         else
         {
@@ -160,9 +173,9 @@ public static class Scorer
     /// Crafting instead of buying: what the ingredients cost (held ones free, each the cheaper of buying or crafting).
     /// When that nets more than buying, the row switches to crafting. A craft counts as HQ when the recipe can be HQ
     /// and your crafter is <see cref="CraftCoster.HqMargin"/> levels above it; then repeat turn-ins are crafted too
-    /// when each extra one still pays.
+    /// when each extra one still pays, or <paramref name="want"/> of them in either quality when that's given.
     /// </summary>
-    private static void PriceCraft(PlanRow r, LeveInfo l, int g, int q, CraftCoster coster)
+    private static void PriceCraft(PlanRow r, LeveInfo l, int g, int q, CraftCoster coster, int? want)
     {
         r.BuyUnitCost = r.UnitCost;
         r.CraftIt = false;
@@ -176,7 +189,14 @@ public static class Scorer
         var per = (hq ? 2.0 : 1.0) * g;
         var turnIns = 1;
         var cost = one.Value;
-        if (hq && r.TurnIns > 1)
+        if (want is { } w)
+        {
+            if (coster.Craft(recipe, q * w, new Dictionary<uint, int>(), new List<CraftStep>()) is not { } total)
+                return;
+            turnIns = w;
+            cost = total;
+        }
+        else if (hq && r.TurnIns > 1)
         {
             var all = coster.Craft(recipe, q * r.TurnIns, new Dictionary<uint, int>(), new List<CraftStep>());
             if (all != null && per * (r.TurnIns - 1) - (all.Value - one.Value) > 0)

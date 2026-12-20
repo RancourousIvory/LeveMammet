@@ -65,7 +65,7 @@ public static class Batcher
     /// phase's crafter.</param>
     public static Batch Build(LeveData data, PlanFile plan, PlayerSnapshot p, PhaseStatus phase,
         int allowances, IReadOnlyList<uint> journal, int size, IReadOnlySet<uint> skipped,
-        IReadOnlyList<LeveInfo>? tradeOrder = null)
+        IReadOnlyList<LeveInfo>? tradeOrder = null, RepeatRule? rule = null)
     {
         // (L) leves cost 10, so phase 5 always plans at least one when you have 10 allowances.
         var budget = Math.Min(allowances, Math.Max(0, (phase.Number == 5 ? Math.Max(size, 10) : size) - journal.Count));
@@ -74,7 +74,7 @@ public static class Batcher
 
         // The orders below know nothing about finished turn-ins: crafting one uses up the materials that put its leve
         // near the front. So what's ready goes first.
-        var allReady = TurnIns.Ready(data, p, journal, skipped);
+        var allReady = TurnIns.Ready(data, p, journal, skipped, rule);
         var ready = TurnIns.Fit(allReady, budget, room);
         var bags = new BagStock(p.ItemCount);
         foreach (var t in ready)
@@ -102,7 +102,7 @@ public static class Batcher
                 note = "No leve from the plan's gil list is open to you.";
             else if (budget > used && room > 0)
             {
-                rows.Add(Row(best, plan[best.Id], RowState.ToAccept, budget - used, bags));
+                rows.Add(Row(best, plan.ForGil(best.Id), RowState.ToAccept, budget - used, bags));
                 used = budget;
             }
         }
@@ -206,16 +206,23 @@ public static class Batcher
         return plan.Hq ? bags.Count(id, true) : bags.Count(id, false) + bags.Count(id, true);
     }
 
+    /// <summary>How many of one item these rows still need: for the leves you can't hand in yet, and for the turn-ins
+    /// missing from the ones you can.</summary>
+    public static int Short(IEnumerable<BatchRow> sameItem)
+    {
+        var waiting = sameItem.Where(r => r.Ready == null).ToList();
+        return Math.Max(0, waiting.Sum(r => r.Need) - waiting.Select(r => r.Have).FirstOrDefault()) + sameItem.Sum(r => r.Ready?.More ?? 0);
+    }
+
     private static List<ShoppingLine> Shopping(List<BatchRow> rows) =>
-        rows.Where(r => r.Ready == null && r.Plan is { HasItem: true })
+        rows.Where(r => r.Plan is { HasItem: true } && r.Ready is null or { More: > 0 })
             .GroupBy(r => (r.Plan!.ItemId!.Value, r.Plan.Hq))
             .Select(g =>
             {
                 var first = g.First();
-                var need = g.Sum(r => r.Need);
                 var action = first.Leve.Kind == LeveKind.Field ? ItemAction.Catch
                     : first.Plan!.CraftIt ? ItemAction.Craft : ItemAction.Buy;
-                return new ShoppingLine(g.Key.Item1, first.Plan!.Item, g.Key.Hq, need - first.Have, first.Plan.UnitCost, action,
+                return new ShoppingLine(g.Key.Item1, first.Plan!.Item, g.Key.Hq, Short(g), first.Plan.UnitCost, action,
                     first.Plan.BuyWorld, first.Plan.HomeUnitCost, first.Plan.Uploaded, first.Plan.FromVendor, first.Plan.VendorPrice,
                     first.Plan.BuyUnitCost);
             })

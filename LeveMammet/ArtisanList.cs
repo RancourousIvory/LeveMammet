@@ -72,6 +72,7 @@ public sealed class ArtisanPlan
     {
         var demand = new Dictionary<uint, int>();
         var hqItems = new HashSet<uint>();
+        var heldNq = new Dictionary<uint, int>(); // NQ promised to leves you can already hand in
         var leves = new Dictionary<uint, List<string>>();
         var finals = new Dictionary<uint, uint>(); // turn-in item → leve's crafter
         var noRecipe = new List<string>();
@@ -85,6 +86,7 @@ public sealed class ArtisanPlan
             }
             demand[n.ItemId] = demand.GetValueOrDefault(n.ItemId) + n.Count;
             if (n.Hq) hqItems.Add(n.ItemId);
+            heldNq[n.ItemId] = heldNq.GetValueOrDefault(n.ItemId) + n.HeldNq;
             finals.TryAdd(n.ItemId, n.ClassJobId);
             if (!leves.TryGetValue(n.ItemId, out var l)) leves[n.ItemId] = l = new();
             l.Add(n.Leve);
@@ -119,7 +121,7 @@ public sealed class ArtisanPlan
             var r = chosen[item];
             var need = demand.GetValueOrDefault(item);
             var hq = hqItems.Contains(item);
-            var carried = hq ? have(item, true) : have(item, false) + have(item, true);
+            var carried = hq ? have(item, true) + heldNq.GetValueOrDefault(item) : have(item, false) + have(item, true);
             var crafts = (Math.Max(0, need - carried) + r.Yield - 1) / r.Yield;
             lines.Add(new ArtisanLine(r, recipes.Name(item), crafts, need, carried, finals.ContainsKey(item), hq,
                 classLevel(r.ClassJobId) < r.Level, depth[item], leves.GetValueOrDefault(item) ?? new()));

@@ -108,13 +108,13 @@ public sealed class MainWindow : ThemedWindow
 
     /// <summary>Settings that change the list; the preview is rebuilt when they change, or every 5 s.</summary>
     private readonly record struct CraftKey(int Scope, uint Class, bool SubtractCarried, bool OnlyCraftIt, bool HqWithoutPlan,
-        int LeveCap, int Journal, DateTimeOffset? PlanBuilt, bool Intermediates);
+        int LeveCap, int Journal, DateTimeOffset? PlanBuilt, bool Intermediates, RepeatMode Repeat);
 
     private CraftKey KeyFor(int scope, bool intermediates)
     {
         var c = plugin.Config;
         return new(scope, c.CraftClass, c.CraftSubtractCarried, c.CraftOnlyCraftIt, c.CraftHqWithoutPlan, plugin.CraftLeveCap,
-            plugin.State.Journal.Count, plugin.Plan.Doc?.Meta.BuiltAt, intermediates);
+            plugin.State.Journal.Count, plugin.Plan.Doc?.Meta.BuiltAt, intermediates, c.RepeatTurnIns);
     }
 
     private string Crafter(RecipeInfo r) => $"{plugin.Data.ClassName(r.ClassJobId)} {r.Level}";
@@ -256,7 +256,30 @@ public sealed class MainWindow : ThemedWindow
         }
     }
 
+    private static readonly (RepeatMode Mode, string Label, string Tip)[] RepeatChoices =
+    [
+        (RepeatMode.MaxXp, "Max XP", "Every turn-in a leve allows (3, or 6 on some (L) leves), HQ first.\n" +
+                                     "A crafter at the level cap gets no XP, so there only the extra turn-ins that pay are planned."),
+        (RepeatMode.AchievementOnly, "Achievement only", "One turn-in per leve, which is all the achievement needs. NQ goes first, and\n" +
+                                                         "the rest of what you hold stays free for other leves."),
+    ];
+
+    /// <summary>The repeat turn-ins choice, shown on Today and Crafting (one setting).</summary>
+    private void DrawRepeatChoice()
+    {
+        ImGui.TextUnformatted("Repeat turn-ins:");
+        foreach (var (mode, label, tip) in RepeatChoices)
+        {
+            ImGui.SameLine();
+            if (ImGui.RadioButton(label, plugin.Config.RepeatTurnIns == mode) && plugin.Config.RepeatTurnIns != mode)
+                plugin.SetRepeatMode(mode);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip(tip);
+        }
+    }
+
     private bool showBagPlan;
+    private string bagPartial = "";
     private Batch? bagPlan;
     private string bagSummary = "";
     private List<string> bagLeftOut = new();
@@ -274,12 +297,17 @@ public sealed class MainWindow : ThemedWindow
             (bagPlan, var leftOut) = plugin.BuildBagPlan();
             bagSummary = $"{bagPlan.Rows.Count()} leves ready, {bagPlan.NewAllowances} of your {plugin.State.Allowances} allowances" +
                          (bagPlan.MoreReady > 0 ? $"; {bagPlan.MoreReady} more ready when you have the allowances" : "");
+            var partial = bagPlan.Rows.Where(r => r.Ready is { Missing: > 0 }).ToList();
+            bagPartial = partial.Count == 0 ? "" : $"{(partial.Count == 1 ? "1 leve has" : $"{partial.Count} leves have")} only some of the turn-ins " +
+                         $"({partial.Sum(r => r.Ready!.More)} items short). Handing in now gives up the rest; the crafting list makes what's missing.";
             bagLeftOut = leftOut.Select(x => $"{x.Item}: {x.Why}").ToList();
         }
         ImGui.TextColored(Widget.Grey, "Grouped by levemete, most XP per allowance first. Right-click a leve to skip it until the next allowances.");
         ImGui.TextColored(Widget.Green, bagSummary);
         if (bagPlan.NewAllowances > 0 && bagPlan.Rows.Count() > Batcher.JournalMax)
             ImGui.TextColored(Widget.Grey, $"The journal holds {Batcher.JournalMax} leves at a time: hand some in, then accept more.");
+        if (bagPartial.Length > 0)
+            ImGui.TextColored(Widget.Amber, bagPartial);
         ImGui.BeginChild("bagplan", Vector2.Zero, true);
         if (bagPlan.IsEmpty)
             ImGui.TextColored(Widget.Grey, "Nothing in your bags can be handed in for a leve you can take now.");
@@ -299,6 +327,8 @@ public sealed class MainWindow : ThemedWindow
             showBagPlan = !showBagPlan;
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Lists the tradecraft leves you can hand in right now with what's in your bags, every crafter.");
+        ImGui.SameLine();
+        DrawRepeatChoice();
         if (showBagPlan)
         {
             DrawBagPlan();
@@ -500,6 +530,7 @@ public sealed class MainWindow : ThemedWindow
             ImGui.TextColored(Widget.Grey, "Other tradecraft follows the material order, every crafter (Materials tab).");
         else if (current.Number == 3 && plugin.Config.TradecraftOrder != 0)
             ImGui.TextColored(Widget.Grey, "The material order is still being built (counting what you hold); level order until then.");
+        DrawRepeatChoice();
         ImGui.Separator();
 
         if (plugin.Batch is { } batch)

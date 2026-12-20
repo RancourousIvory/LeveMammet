@@ -138,6 +138,8 @@ static class TurnInCheck
         Expect(j[0].Leve.Id == last && j[0].InJournal, "a ready journal leve comes first");
         Expect(TurnIns.Fit(j, 0, 0).Count == 1, "without allowances only journal leves are planned");
 
+        Console.WriteLine("\n== Repeat turn-ins on this bag");
+        bad += RepeatCheck.Run(gd, data, sheets, Path.GetDirectoryName(doneFile)!, done, Bag);
         Console.WriteLine($"\n{(bad == 0 ? "All turn-in checks pass" : $"{bad} turn-in checks FAILED")}");
         return bad == 0 ? 0 : 1;
     }
