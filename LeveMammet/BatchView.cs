@@ -13,7 +13,8 @@ namespace LeveMammet;
 /// Draws today's batch; the widget has a compact one and the Today tab a detailed one (with gil). Drawing happens every
 /// frame but the batch is only rebuilt about once a second, so the text is put together once per batch and kept.
 /// </summary>
-public sealed class BatchView(Plugin plugin, bool detailed)
+/// <param name="bagOnly">The turn-in plan from your bags: nothing to buy or craft, so no shopping or ingredients.</param>
+public sealed class BatchView(Plugin plugin, bool detailed, bool bagOnly = false)
 {
     private sealed record GroupText(LeveInfo Anchor, string Label, string FlagTooltip, List<RowText> Rows);
 
@@ -37,6 +38,9 @@ public sealed class BatchView(Plugin plugin, bool detailed)
     /// <summary>One buy, craft or catch line. Clicking it flags <paramref name="Flag"/> when there is one.</summary>
     private sealed record Line(string Tag, string Text, string Tooltip, VendorSpot? Flag = null);
 
+    private static readonly List<CraftStep> NoSteps = new();
+    private List<CraftStep> Steps => bagOnly ? NoSteps : plugin.BatchSteps;
+
     private Batch? builtFor;
     private List<CraftStep>? builtSteps;
     private List<GroupText> groups = new();
@@ -55,8 +59,8 @@ public sealed class BatchView(Plugin plugin, bool detailed)
                 ImGui.TextColored(Widget.Grey, batch.Note);
             return;
         }
-        if (!ReferenceEquals(batch, builtFor) || !ReferenceEquals(plugin.BatchSteps, builtSteps))
-            Build(batch, plugin.BatchSteps);
+        if (!ReferenceEquals(batch, builtFor) || !ReferenceEquals(Steps, builtSteps))
+            Build(batch, Steps);
 
         var scale = ImGuiHelpers.GlobalScale;
         foreach (var g in groups)
@@ -184,6 +188,16 @@ public sealed class BatchView(Plugin plugin, bool detailed)
         var p = r.Plan;
         string item = "", count = "", gross = "", net = "";
         var loss = false;
+        if (r.Ready is { } t)
+        {
+            // What you hand over, not what the gil plan would buy or craft.
+            return new RowText
+            {
+                Row = r, Title = $"Lv {r.Leve.Level,3}  {r.Leve.Name}{(r.Leve.Large ? " (L)" : "")}",
+                Item = $"{LeveData.Abbr(r.Leve.ClassJobId)} {t.Quality}", Count = "in bag" + (t.MaxTimes > 1 ? $" {t.Times}/{t.MaxTimes}" : ""),
+                Gross = detailed ? $"{Fmt.N(t.Gil)} gil" : "", Net = detailed ? (t.Xp > 0 ? $"{t.Xp:N0} XP" : "max level") : "",
+            };
+        }
         if (p is { HasItem: true })
         {
             item = (r.Leve.ClassJobId != 0 ? LeveData.Abbr(r.Leve.ClassJobId) + " " : "") + $"{(p.Hq ? "HQ" : "NQ")} ×{r.Need}" + (p.CraftIt ? " craft" : "");
@@ -294,7 +308,11 @@ public sealed class BatchView(Plugin plugin, bool detailed)
         var text = $"{l.Name}\n{who} Lv {l.Level} · {(l.GiverKnown ? "from " : "hand in to ")}{l.Levemete}, {l.Place} ({l.X:0.0}, {l.Y:0.0})"
                    + (l.TurnInNpc.Length > 0 ? $"\nHand in to {l.TurnInNpc}, {l.TurnInPlace}" : "")
                    + (r.State == RowState.InJournal ? "\nIn your journal" : "");
-        if (r.Plan is { } p)
+        if (r.Ready is { } t)
+            text += $"\n\nReady: hand in {t.Quality} {l.TurnInName} from your bags" +
+                    (t.MaxTimes > 1 ? $" ({t.Times} of {t.MaxTimes} turn-ins)" : "") +
+                    $"\nPays {Fmt.N(t.Gil)} gil and {(t.Xp > 0 ? $"{t.Xp:N0} XP" : "no XP (at the level cap)")}";
+        else if (r.Plan is { } p)
         {
             text += $"\n\n{Fmt.N(p.Gil)} gil per turn-in";
             if (p.HasItem)

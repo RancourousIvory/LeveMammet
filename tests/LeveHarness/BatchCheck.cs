@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using LeveMammet;
 
-/// <summary>Builds today's batch for every phase from plan.json, with a made-up inventory.</summary>
+/// <summary>Builds today's batch for every phase from plan.json, with empty bags.</summary>
 static class BatchCheck
 {
     public static void Run(LeveData data, HashSet<uint> done, string planPath)
@@ -12,8 +12,8 @@ static class BatchCheck
         plan.Refresh(planPath, DateTime.UtcNow, force: true);
         Console.WriteLine($"\nplan.json: {(plan.Doc != null ? $"{plan.Doc.Rows.Count} rows, spam {string.Join(",", plan.Doc.Spam.Take(3))}, prices {plan.Doc.Meta.PricesAt:yyyy-MM-dd}" : plan.Problem)}");
 
-        // Pretend we carry one of every turn-in item, HQ and NQ, so have/need shows partial cover.
-        var snap = new PlayerSnapshot { IsDone = done.Contains, ClassLevel = _ => 100, CombatLevel = 100, GrandCompany = 3, ItemCount = (_, _) => 1 };
+        // Empty bags, so every phase's own picks show (leves you can hand in from the bags go first: --turnin).
+        var snap = new PlayerSnapshot { IsDone = done.Contains, ClassLevel = _ => 100, CombatLevel = 100, GrandCompany = 3 };
         var phases = Phases.Compute(data, snap);
         var skipped = new HashSet<uint>();
 

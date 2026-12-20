@@ -15,6 +15,9 @@ public sealed class PlayerSnapshot
     /// <summary>Highest combat class or job level (battle and company leves take any of them).</summary>
     public int CombatLevel { get; init; }
 
+    /// <summary>The level cap: a class there gets no XP from leves.</summary>
+    public int LevelCap { get; init; } = 100;
+
     /// <summary>1 Maelstrom, 2 Twin Adder, 3 Immortal Flames, 0 none.</summary>
     public int GrandCompany { get; init; }
 
@@ -25,7 +28,7 @@ public sealed class PlayerSnapshot
     public bool CanTake(LeveInfo l) =>
         !IsDone(l.Id) && IsUnlocked(l.Id) && l.Level <= (l.ClassJobId == 0 ? CombatLevel : ClassLevel(l.ClassJobId));
 
-    /// <summary>How many of an item you carry (inventory, saddlebag not included); second argument is HQ.</summary>
+    /// <summary>How many of an item you carry in your bags (not the Armoury Chest or saddlebag); second argument is HQ.</summary>
     public Func<uint, bool, int> ItemCount { get; init; } = (_, _) => 0;
 }
 

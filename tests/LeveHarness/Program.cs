@@ -13,7 +13,7 @@ using Lumina.Excel;
 // fixtures/ holds a frozen copy of market prices, vendor prices and leve lists (from 2026-12-10), so every check
 // runs offline on the same data. The plugin prices leves with Scorer; scored.json is its output on the fixtures.
 var sqpack = args.Length > 0 && !args[0].StartsWith("--") ? args[0] : @"C:\Program Files (x86)\SquareEnix\FINAL FANTASY XIV - A Realm Reborn\game\sqpack";
-var planData = args.Length > 1 && !args[1].StartsWith("--") ? args[1]
+var planData = args.Length > 1 && !args[0].StartsWith("--") && !args[1].StartsWith("--") ? args[1]
     : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "fixtures"));
 var scored = Path.Combine(AppContext.BaseDirectory, "scored.json");
 
@@ -64,6 +64,15 @@ if (args.Contains("--allagan"))
     Environment.ExitCode = AllaganFilterCheck.Run(gda, data, new LuminaSheets(gda), planData,
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "XIVLauncher", "pluginConfigs"),
         args.SkipWhile(a => a != "--allagan").Skip(1).FirstOrDefault() ?? Path.Combine(Path.GetTempPath(), "levemammet-allagan"));
+    return;
+}
+if (args.Contains("--turnin"))
+{
+    // Needs a saved bag of your own; none is kept in git.
+    var own = args.SkipWhile(a => a != "--turnin").Skip(1).FirstOrDefault();
+    if (own == null || !File.Exists(own)) { Console.WriteLine("--turnin needs a saved bag file (see README)"); Environment.ExitCode = 1; return; }
+    Environment.ExitCode = TurnInCheck.Run(new GameData(sqpack), data, new LuminaSheets(new GameData(sqpack)), scored,
+        own, Path.Combine(planData, "game_done.json"));
     return;
 }
 if (args.Contains("--fetch-ingredients"))

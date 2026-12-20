@@ -46,6 +46,25 @@ public sealed unsafe class GameState
     public int CombatLevel { get; private set; }
     public Dictionary<uint, int> ClassLevels { get; } = new();
 
+    /// <summary>The level cap of the expansions this character owns.</summary>
+    public int LevelCap { get; private set; } = 100;
+
+    /// <summary>What's in the four bags, per item and quality (HQ is a flag on the slot, not another item id).</summary>
+    private readonly Dictionary<(uint Item, bool Hq), int> bags = new();
+    private readonly HashSet<uint> armoury = new();
+    private readonly HashSet<uint> saddlebag = new();
+
+    private static readonly InventoryType[] BagTypes =
+        [InventoryType.Inventory1, InventoryType.Inventory2, InventoryType.Inventory3, InventoryType.Inventory4];
+    private static readonly InventoryType[] ArmouryTypes =
+    [
+        InventoryType.ArmoryMainHand, InventoryType.ArmoryOffHand, InventoryType.ArmoryHead, InventoryType.ArmoryBody,
+        InventoryType.ArmoryHands, InventoryType.ArmoryLegs, InventoryType.ArmoryFeets, InventoryType.ArmoryEar,
+        InventoryType.ArmoryNeck, InventoryType.ArmoryWrist, InventoryType.ArmoryRings,
+    ];
+    private static readonly InventoryType[] SaddlebagTypes =
+        [InventoryType.SaddleBag1, InventoryType.SaddleBag2, InventoryType.PremiumSaddleBag1, InventoryType.PremiumSaddleBag2];
+
     /// <summary>Goes up when the done set, levels, Grand Company or open hubs change: everything the phases depend on.</summary>
     public int Version { get; private set; }
 
@@ -123,6 +142,8 @@ public sealed unsafe class GameState
             levelled |= ClassLevels.GetValueOrDefault(cj, -1) != level;
             ClassLevels[cj] = level;
         }
+        LevelCap = ps->MaxLevel > 0 ? ps->MaxLevel : 100;
+        ReadItems();
         CombatLevel = data.CombatClassJobs.Select(Level).DefaultIfEmpty(0).Max();
 
         Valid = true;
@@ -132,6 +153,40 @@ public sealed unsafe class GameState
         if (changed)
             DoneChanged?.Invoke();
     }
+
+    /// <summary>Reads the live inventory containers, so a count is right as soon as an item is crafted or handed in.</summary>
+    private void ReadItems()
+    {
+        bags.Clear();
+        armoury.Clear();
+        saddlebag.Clear();
+        var im = InventoryManager.Instance();
+        if (im == null)
+            return;
+        Each(BagTypes, (item, hq, qty) => bags[(item, hq)] = bags.GetValueOrDefault((item, hq)) + qty);
+        Each(ArmouryTypes, (item, _, _) => armoury.Add(item));
+        Each(SaddlebagTypes, (item, _, _) => saddlebag.Add(item)); // only loaded once it's been opened
+
+        void Each(InventoryType[] types, Action<uint, bool, int> add)
+        {
+            foreach (var t in types)
+            {
+                var c = im->GetInventoryContainer(t);
+                if (c == null || !c->IsLoaded)
+                    continue;
+                for (var i = 0; i < c->Size; i++)
+                {
+                    var slot = c->GetInventorySlot(i);
+                    // Collectables can't be handed in for a leve.
+                    if (slot != null && slot->ItemId != 0 && !slot->IsCollectable())
+                        add(slot->ItemId, slot->IsHighQuality(), (int)slot->Quantity);
+                }
+            }
+        }
+    }
+
+    /// <summary>"Armoury Chest" or "saddlebag" when the item is there, else "".</summary>
+    public string Elsewhere(uint item) => armoury.Contains(item) ? "Armoury Chest" : saddlebag.Contains(item) ? "saddlebag" : "";
 
     /// <summary>Quest sheet rows are 65536 + the id the game's quest flags use.</summary>
     public static bool QuestDone(uint questRow) => QuestManager.IsQuestComplete((ushort)(questRow & 0xFFFF));
@@ -146,11 +201,8 @@ public sealed unsafe class GameState
         ClassLevel = cj => ClassLevels.GetValueOrDefault(cj),
         CombatLevel = CombatLevel,
         GrandCompany = GrandCompany,
-        ItemCount = (id, hq) =>
-        {
-            var im = InventoryManager.Instance();
-            return im == null ? 0 : im->GetInventoryItemCount(id, hq, false, false, 0);
-        },
+        LevelCap = LevelCap,
+        ItemCount = (id, hq) => bags.GetValueOrDefault((id, hq)),
     };
 
     /// <summary>Leves finished since the last allowance tick.</summary>

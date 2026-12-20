@@ -42,6 +42,9 @@ public sealed record LeveInfo(
     public int Gil { get; init; }
     public string TurnInName { get; init; } = "";
 
+    /// <summary>XP for one NQ turn-in (the game's Leve.ExpReward; HQ pays double).</summary>
+    public uint Exp { get; init; }
+
     /// <summary>Fieldcraft leves: the item to gather and hand in (from the leve list), or 0.</summary>
     public uint FieldItem { get; init; }
     public string FieldItemName { get; init; } = "";
@@ -254,7 +257,7 @@ public sealed class LeveData
                 FieldItemQty = kind == LeveKind.Field && givers != null && givers.TryGetValue(l.RowId, out var fq) ? fq.FieldQty : 0,
                 FieldItemName = kind == LeveKind.Field && givers != null && givers.TryGetValue(l.RowId, out var fn) && fn.FieldItem != 0
                                 && items.TryGetRow(fn.FieldItem, out var fi) ? fi.Name.ExtractText() : "",
-                Gil = (int)l.GilReward, TurnInName = turnIn != 0 && items.TryGetRow(turnIn, out var ti) ? ti.Name.ExtractText() : "",
+                Gil = (int)l.GilReward, Exp = l.ExpReward, TurnInName = turnIn != 0 && items.TryGetRow(turnIn, out var ti) ? ti.Name.ExtractText() : "",
                 TurnInItem = turnIn, TurnInQty = turnInQty, Repeats = repeats, UnlockQuest = hub?.QuestId ?? 0,
             };
             Leves.Add(info);

@@ -8,8 +8,9 @@ public enum RowState { ToAccept, InJournal }
 
 public enum ItemAction { Buy, Craft, Catch }
 
-/// <summary>One leve in today's batch. <see cref="Times"/> is above 1 only for repeated Payroll leves.</summary>
-public sealed record BatchRow(LeveInfo Leve, PlanRow? Plan, RowState State, int Times, int Have, int Need)
+/// <summary>One leve in today's batch. <see cref="Times"/> is above 1 only for repeated Payroll leves.
+/// <see cref="Ready"/> is set when you can hand it in with what's in your bags.</summary>
+public sealed record BatchRow(LeveInfo Leve, PlanRow? Plan, RowState State, int Times, int Have, int Need, TurnIn? Ready = null)
 {
     public bool Short => Need > Have;
 }
@@ -33,6 +34,9 @@ public sealed class Batch
     public List<BatchGroup> Groups { get; init; } = new();
     public List<ShoppingLine> Shopping { get; init; } = new();
 
+    /// <summary>Leves you could also hand in now that didn't fit.</summary>
+    public int MoreReady { get; init; }
+
     /// <summary>Allowances the new (not yet accepted) rows will use.</summary>
     public int NewAllowances { get; init; }
 
@@ -43,13 +47,14 @@ public sealed class Batch
     public bool IsEmpty => Groups.Count == 0;
 
     /// <summary>Gross gil (what Payroll counts) for the whole batch, from plan prices.</summary>
-    public int Gross => Rows.Sum(r => (r.Plan?.Gross ?? 0) * r.Times);
-    public int Net => Rows.Sum(r => (r.Plan?.Net ?? 0) * r.Times);
+    public int Gross => Rows.Sum(r => r.Ready?.Gil ?? (r.Plan?.Gross ?? 0) * r.Times);
+    public int Net => Rows.Sum(r => r.Ready?.Gil ?? (r.Plan?.Net ?? 0) * r.Times);
 }
 
 /// <summary>
-/// Picks what to do with the allowances you have now: leves already in the journal first, then up to
-/// <c>size</c> allowances of new leves from the current phase, grouped by levemete.
+/// Picks what to do with the allowances you have now: leves already in the journal first, then up to <c>size</c>
+/// allowances of new leves: the ones you can hand in right now (<see cref="TurnIns"/>, whatever the phase), then
+/// the current phase's. Grouped by levemete.
 /// </summary>
 public static class Batcher
 {
@@ -62,18 +67,29 @@ public static class Batcher
         int allowances, IReadOnlyList<uint> journal, int size, IReadOnlySet<uint> skipped,
         IReadOnlyList<LeveInfo>? tradeOrder = null)
     {
-        var rows = new List<BatchRow>();
-        foreach (var id in journal)
-            if (data.ById.TryGetValue(id, out var l))
-                rows.Add(Row(l, plan[id], RowState.InJournal, 1, p));
-
         // (L) leves cost 10, so phase 5 always plans at least one when you have 10 allowances.
         var budget = Math.Min(allowances, Math.Max(0, (phase.Number == 5 ? Math.Max(size, 10) : size) - journal.Count));
         var room = JournalMax - journal.Count;
         var note = "";
-        var used = 0;
 
-        bool Open(LeveInfo l) => !journal.Contains(l.Id) && !skipped.Contains(l.Id);
+        // The orders below know nothing about finished turn-ins: crafting one uses up the materials that put its leve
+        // near the front. So what's ready goes first.
+        var allReady = TurnIns.Ready(data, p, journal, skipped);
+        var ready = TurnIns.Fit(allReady, budget, room);
+        var bags = new BagStock(p.ItemCount);
+        foreach (var t in ready)
+            bags.Take(t);
+        var rows = ready.Where(t => t.InJournal).Select(t => ReadyRow(t, plan)).ToList();
+        foreach (var id in journal)
+            if (data.ById.TryGetValue(id, out var l) && rows.All(r => r.Leve.Id != id))
+                rows.Add(Row(l, plan[id], RowState.InJournal, 1, bags));
+        var fresh = ready.Where(t => !t.InJournal).ToList();
+        rows.AddRange(fresh.Select(t => ReadyRow(t, plan)));
+        var used = fresh.Sum(t => t.Leve.Cost);
+        room -= fresh.Count;
+
+        var taken = fresh.Select(t => t.Leve.Id).ToHashSet();
+        bool Open(LeveInfo l) => !journal.Contains(l.Id) && !skipped.Contains(l.Id) && !taken.Contains(l.Id);
 
         if (phase.Number == 6)
         {
@@ -84,9 +100,9 @@ public static class Batcher
                 note = "Gil leves need market prices (still being read).";
             else if (best == null)
                 note = "No leve from the plan's gil list is open to you.";
-            else if (budget > 0 && room > 0)
+            else if (budget > used && room > 0)
             {
-                rows.Add(Row(best, plan[best.Id], RowState.ToAccept, budget, p));
+                rows.Add(Row(best, plan[best.Id], RowState.ToAccept, budget - used, bags));
                 used = budget;
             }
         }
@@ -99,7 +115,7 @@ public static class Batcher
                     break;
                 if (!Open(l) || !p.CanTake(l) || used + l.Cost > budget)
                     continue;
-                rows.Add(Row(l, plan[l.Id], RowState.ToAccept, 1, p));
+                rows.Add(Row(l, plan[l.Id], RowState.ToAccept, 1, bags));
                 used += l.Cost;
                 room--;
             }
@@ -117,7 +133,7 @@ public static class Batcher
                 {
                     if (used + l.Cost > budget || room == 0)
                         break;
-                    rows.Add(Row(l, plan[l.Id], RowState.ToAccept, 1, p));
+                    rows.Add(Row(l, plan[l.Id], RowState.ToAccept, 1, bags));
                     used += l.Cost;
                     room--;
                 }
@@ -133,16 +149,28 @@ public static class Batcher
 
         return new Batch
         {
-            Groups = rows.GroupBy(r => (r.Leve.Levemete, r.Leve.Map))
-                // Journal leves first, then the order the rows were picked in.
-                .OrderBy(g => g.Any(r => r.State == RowState.InJournal) ? 0 : 1)
-                .Select(g => new BatchGroup(g.First().Leve, g.ToList()))
-                .ToList(),
+            Groups = Group(rows),
             Shopping = Shopping(rows),
             NewAllowances = used,
             Note = note,
+            MoreReady = allReady.Count - ready.Count,
         };
     }
+
+    /// <summary>Only what you can hand in with what's in your bags, for as many allowances as you have.</summary>
+    public static Batch FromBag(PlanFile plan, IReadOnlyList<TurnIn> ready, IReadOnlyList<TurnIn> planned) => new()
+    {
+        Groups = Group(planned.Select(t => ReadyRow(t, plan)).ToList()),
+        NewAllowances = planned.Where(t => !t.InJournal).Sum(t => t.Leve.Cost),
+        MoreReady = ready.Count - planned.Count,
+    };
+
+    private static List<BatchGroup> Group(List<BatchRow> rows) =>
+        rows.GroupBy(r => (r.Leve.Levemete, r.Leve.Map))
+            // Journal leves first, then the order the rows were picked in.
+            .OrderBy(g => g.Any(r => r.State == RowState.InJournal) ? 0 : 1)
+            .Select(g => new BatchGroup(g.First().Leve, g.ToList()))
+            .ToList();
 
     /// <summary>
     /// Within one levemete: (L) leves cheapest first; tradecraft lowest level first, then leves you can buy
@@ -160,23 +188,26 @@ public static class Batcher
             .ThenByDescending(l => l.Level),
     };
 
-    private static BatchRow Row(LeveInfo l, PlanRow? plan, RowState state, int times, PlayerSnapshot p)
+    private static BatchRow ReadyRow(TurnIn t, PlanFile plan) =>
+        new(t.Leve, plan[t.Leve.Id], t.InJournal ? RowState.InJournal : RowState.ToAccept, 1, t.Items, t.Items, t);
+
+    private static BatchRow Row(LeveInfo l, PlanRow? plan, RowState state, int times, BagStock bags)
     {
         if (plan is not { HasItem: true })
             return new BatchRow(l, plan, state, times, 0, 0);
         var need = plan.ItemsNeeded * times;
-        return new BatchRow(l, plan, state, times, Have(plan, p), need);
+        return new BatchRow(l, plan, state, times, Have(plan, bags), need);
     }
 
     /// <summary>HQ turn-ins only count HQ items; NQ turn-ins accept either.</summary>
-    private static int Have(PlanRow plan, PlayerSnapshot p)
+    private static int Have(PlanRow plan, BagStock bags)
     {
         var id = plan.ItemId!.Value;
-        return plan.Hq ? p.ItemCount(id, true) : p.ItemCount(id, false) + p.ItemCount(id, true);
+        return plan.Hq ? bags.Count(id, true) : bags.Count(id, false) + bags.Count(id, true);
     }
 
     private static List<ShoppingLine> Shopping(List<BatchRow> rows) =>
-        rows.Where(r => r.Plan is { HasItem: true })
+        rows.Where(r => r.Ready == null && r.Plan is { HasItem: true })
             .GroupBy(r => (r.Plan!.ItemId!.Value, r.Plan.Hq))
             .Select(g =>
             {

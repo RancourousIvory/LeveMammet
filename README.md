@@ -60,7 +60,17 @@ Locked leves are also kept off the gil list.
 
 ## Today's leves
 
-What to do with the allowances you have now. Leves already in your journal come first, then new leves from the current phase, up to **Allowances per session** (default 6; at least one (L) leve in phase 5).
+What to do with the allowances you have now. Leves already in your journal come first. Then come tradecraft leves you can **hand in right now** with what's in your bags, whatever the phase, and then new leves from the current phase, up to **Allowances per session** (default 6; 10 in phase 5, where an (L) leve costs 10).
+
+### Ready to hand in
+
+A tradecraft leve is ready when your bags hold enough of its item, in either quality, for at least one turn-in, and you can take it now. Today's leves, the crafting lists and **Plan turn-ins from bag** (Crafting tab) all use the same check.
+
+- Ready leves are ranked by XP per allowance (HQ pays double; every turn-in you hold counts), then gil per allowance. A class at the level cap gets no XP, so there gil decides. The list is grouped by levemete, the best leve's levemete first.
+- HQ items are handed in first. One turn-in is never made up of both qualities.
+- When two leves want the same item, it's only counted for one of them.
+- Only the four inventory bags count. Items in the Armoury Chest or saddlebag have to be moved to your bags first; the bag plan lists those.
+- Ready rows show `in bag`, with what handing them in pays. When more are ready than fit in the session, **Show them all** opens the full plan.
 
 | Phase | Picks |
 |---|---|
@@ -70,7 +80,7 @@ What to do with the allowances you have now. Leves already in your journal come 
 | 5 | The focus class's (L) leves, cheapest (best net gil) first |
 | 6 | The best leve on the plan's gil list that your class level allows, repeated for every allowance in the session |
 
-Each row shows the level, name, turn-in quality and count (`HQ ×3`, including profitable repeat turn-ins), and how many you carry (`1/3`, amber when short). HQ turn-ins count only HQ items; NQ ones count both. Hover a row for gil, market price and sales per day; right-click to skip it until the next allowances.
+Every other row shows the level, name, turn-in quality and count (`HQ ×3`, including profitable repeat turn-ins), and how many you carry (`1/3`, amber when short). HQ turn-ins count only HQ items; NQ ones count both. Hover a row for gil, market price and sales per day; right-click to skip it until the next allowances.
 
 Below the rows, the buy list: **Buy** `2× HQ Gateau au Chocolat ≈ 631 each on Jenova · Siren 4,500` (cheapest world on the data center, then your home world's price), **Craft** for "craft it" items, **Catch** for Fisher leves. Hover for the price date.
 
@@ -134,8 +144,12 @@ Like Faded Copy Check, it finds where the tooltip text lives the first time you 
 
 The **Crafting** tab turns the turn-in items of tradecraft leves into a list import for the [Teamcraft](https://ffxivteamcraft.com) desktop app, an [Artisan](https://github.com/PunishXIV/Artisan) crafting list, or both.
 
+**Plan turn-ins from bag** lists every tradecraft leve you can hand in right now, for all crafters, up to your allowances and free journal slots (see [Ready to hand in](#ready-to-hand-in)). Each leve drops off as you hand it in. Below it are the turn-in items you hold that aren't in the plan, each with the reason: the leve is done, locked or above your level, you don't have enough, or the item is in your Armoury Chest or saddlebag.
+
+To make a list:
+
 1. Pick what to cover: **Today's leves** (the batch), **One crafter** (every leve for that class you can take now), or **Every crafter**.
-   - With **One crafter** or **Every crafter**, **Only as many leves as I can take** (on by default) plans only the leves you'd take next: up to your allowances now (or a number you type; **Use my allowances** goes back to following them). They are picked in the tradecraft order of today's leves: levemete by levemete, lowest level first, then leves you can buy items for before "craft it" ones, then net gil per allowance. Leves already in your journal are always included and don't count against the cap. Off: every leve you can take now.
+   - With **One crafter** or **Every crafter**, **Only as many leves as I can take** (on by default) plans only the leves you'd take next: up to your allowances now (or a number you type; **Use my allowances** goes back to following them). Leves you can already hand in come first, with nothing left to make. The rest are picked in the tradecraft order of today's leves: levemete by levemete, lowest level first, then leves you can buy items for before "craft it" ones, then net gil per allowance. Leves already in your journal are always included and don't count against the cap. Off: every leve you can take now.
    - The line next to the buttons shows how many leves the list covers, how many are in your journal, and their level range.
 2. Check the preview: each turn-in item with its crafter and recipe level, how many to make, have/need, and which leves it's for. The **Artisan list** fold shows the Artisan list in craft order, with the raw materials it uses.
 3. Export:
@@ -260,6 +274,7 @@ dotnet run -c Release --project tests/LeveHarness
 
 | Flag | Checks |
 |---|---|
+| `--turnin <file>` | What can be handed in from a saved bag, against the raw CraftLeve sheet. The bag file is your own and isn't in the repository: `{"items":[{"id":1603,"hq":true,"qty":3,"place":"bags"}],"undone":[148]}`, where `undone` takes leves off the made-up done set |
 | `--parity` | Plugin scorer vs leve-plan's `update.py` on the same files (`fixtures/plan_update_py.json`): all 1,740 rows, 25 fields, and the gil list identical. Game vendor prices vs XIVAPI: identical |
 | `--prices` | Stale count shown = items fetched: 15/15 |
 | `--craft` | Buying vs crafting (held free) for every leve, the gil list before and after, Big Brush trees, the shared held pool |

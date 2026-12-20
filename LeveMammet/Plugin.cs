@@ -372,7 +372,7 @@ public sealed class Plugin : IDalamudPlugin
             batchStepsKey = "";
             return;
         }
-        var groups = Batch.Rows.Where(r => r.Plan is { Crafted: true, ItemId: not null })
+        var groups = Batch.Rows.Where(r => r.Ready == null && r.Plan is { Crafted: true, ItemId: not null })
             .GroupBy(r => r.Plan!.ItemId!.Value)
             .Select(g => (Item: g.Key, Leve: g.First().Leve, Short: g.Sum(r => r.Need) - g.First().Have))
             .Where(g => g.Short > 0).ToList();
@@ -645,7 +645,31 @@ public sealed class Plugin : IDalamudPlugin
                         && snap.CanTake(l) && (State.Journal.Contains(l.Id) || !Config.Skipped.ContainsKey(l.Id))
                         // Filter "craft it" here too, so the cap counts only leves that make the list.
                         && (!Config.CraftOnlyCraftIt || Plan[l.Id]?.CraftIt == true));
-        return CraftPlanner.PickLeves(candidates, State.Journal, CraftLeveCap, Plan, TradeOrder);
+        return CraftPlanner.PickLeves(candidates, State.Journal, CraftLeveCap, Plan, TradeOrder, ReadyNow(snap));
+    }
+
+    private List<TurnIn> ReadyNow(PlayerSnapshot snap) => TurnIns.Ready(Data, snap, State.Journal, Config.Skipped.Keys.ToHashSet());
+
+    /// <summary>
+    /// Leves a crafting list has nothing left to make for: today's ready ones, or for the other lists the ones you hold
+    /// every planned turn-in for.
+    /// </summary>
+    private Dictionary<uint, TurnIn> CoveredLeves(int scope, PlayerSnapshot snap) => (scope == 0
+            ? Batch?.Rows.Select(r => r.Ready).OfType<TurnIn>() ?? []
+            : ReadyNow(snap).Where(t => t.Times >= 1 + (Plan[t.Leve.Id]?.ExtraTurnIns ?? 0)))
+        .ToDictionary(t => t.Leve.Id);
+
+    /// <summary>
+    /// What to hand in right now from your bags, every crafter, for the allowances and journal slots you have; and the
+    /// turn-in items you hold that it leaves out.
+    /// </summary>
+    public (Batch Plan, List<LeftOut> LeftOut) BuildBagPlan()
+    {
+        var snap = State.Snapshot(Data);
+        var ready = ReadyNow(snap);
+        var planned = TurnIns.Fit(ready, State.Allowances, Batcher.JournalMax - State.Journal.Count);
+        return (Batcher.FromBag(Plan, ready, planned),
+            TurnIns.NotPlanned(Data, snap, ready, planned, Config.Skipped.Keys.ToHashSet(), State.Elsewhere));
     }
 
     /// <summary>New leves a crafter list plans for: the typed number, your allowances now, or −1 for no cap.</summary>
@@ -655,7 +679,8 @@ public sealed class Plugin : IDalamudPlugin
     public CraftPlan BuildCraftPlan(int scope, uint classJob)
     {
         var snap = State.Snapshot(Data);
-        var needs = CraftPlanner.NeedsFor(CraftLeves(scope, classJob), Plan, Config.CraftHqWithoutPlan, Config.CraftOnlyCraftIt);
+        var needs = CraftPlanner.NeedsFor(CraftLeves(scope, classJob), Plan, Config.CraftHqWithoutPlan, Config.CraftOnlyCraftIt,
+            Config.CraftSubtractCarried ? CoveredLeves(scope, snap) : null);
         Func<uint, bool, int> have = Config.CraftSubtractCarried ? snap.ItemCount : (_, _) => 0;
         return CraftPlanner.Build(Recipes, needs, snap.ClassLevel, have);
     }
@@ -665,7 +690,8 @@ public sealed class Plugin : IDalamudPlugin
     public ArtisanPlan BuildArtisanPlan(int scope, uint classJob, bool? intermediates = null)
     {
         var snap = State.Snapshot(Data);
-        var needs = CraftPlanner.NeedsFor(CraftLeves(scope, classJob), Plan, Config.CraftHqWithoutPlan, Config.CraftOnlyCraftIt);
+        var needs = CraftPlanner.NeedsFor(CraftLeves(scope, classJob), Plan, Config.CraftHqWithoutPlan, Config.CraftOnlyCraftIt,
+            Config.CraftSubtractCarried ? CoveredLeves(scope, snap) : null);
         Func<uint, bool, int> have = Config.CraftSubtractCarried ? snap.ItemCount : (_, _) => 0;
         var withIntermediates = intermediates ?? Config.ArtisanIntermediates;
         return ArtisanPlan.Build(Recipes, needs, snap.ClassLevel, have, withIntermediates,

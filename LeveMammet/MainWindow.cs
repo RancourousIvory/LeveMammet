@@ -13,12 +13,14 @@ public sealed class MainWindow : ThemedWindow
 {
     private readonly Plugin plugin;
     private readonly BatchView todayView;
+    private readonly BatchView bagView;
     private bool selectSettings;
 
     public MainWindow(Plugin plugin) : base("Leve Mammet###LeveMammetMain")
     {
         this.plugin = plugin;
         todayView = new BatchView(plugin, detailed: true);
+        bagView = new BatchView(plugin, detailed: true, bagOnly: true);
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(520, 360), MaximumSize = new Vector2(2000, 2000) };
         Size = new Vector2(720, 560);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -153,6 +155,7 @@ public sealed class MainWindow : ThemedWindow
         pendingTeamcraft = (scope, open);
         IsOpen = true;
         selectCrafting = true;
+        showBagPlan = false;
     }
 
     private int? pendingArtisan;
@@ -168,6 +171,7 @@ public sealed class MainWindow : ThemedWindow
         pendingArtisan = scope;
         IsOpen = true;
         selectCrafting = true;
+        showBagPlan = false;
     }
 
     private ArtisanPlan CurrentArtisanPlan(int scope, bool force = false)
@@ -252,10 +256,52 @@ public sealed class MainWindow : ThemedWindow
         }
     }
 
+    private bool showBagPlan;
+    private Batch? bagPlan;
+    private string bagSummary = "";
+    private List<string> bagLeftOut = new();
+    private DateTime bagPlanFor;
+
+    /// <summary>
+    /// "Plan turn-ins from bag": the leves you can hand in with what's in your bags. Remade after each read of the game
+    /// (about once a second), so a leve drops off as soon as it's handed in.
+    /// </summary>
+    private void DrawBagPlan()
+    {
+        if (bagPlan == null || bagPlanFor != plugin.State.ReadUtc)
+        {
+            bagPlanFor = plugin.State.ReadUtc;
+            (bagPlan, var leftOut) = plugin.BuildBagPlan();
+            bagSummary = $"{bagPlan.Rows.Count()} leves ready, {bagPlan.NewAllowances} of your {plugin.State.Allowances} allowances" +
+                         (bagPlan.MoreReady > 0 ? $"; {bagPlan.MoreReady} more ready when you have allowances and journal slots" : "");
+            bagLeftOut = leftOut.Select(x => $"{x.Item}: {x.Why}").ToList();
+        }
+        ImGui.TextColored(Widget.Grey, "Grouped by levemete, most XP per allowance first. Right-click a leve to skip it until the next allowances.");
+        ImGui.TextColored(Widget.Green, bagSummary);
+        ImGui.BeginChild("bagplan", Vector2.Zero, true);
+        if (bagPlan.IsEmpty)
+            ImGui.TextColored(Widget.Grey, "Nothing in your bags can be handed in for a leve you can take now.");
+        else
+            bagView.Draw(bagPlan);
+        if (bagLeftOut.Count > 0 && ImGui.CollapsingHeader($"Turn-in items you hold that aren't in the plan ({bagLeftOut.Count})###leftout"))
+            foreach (var line in bagLeftOut)
+                ImGui.TextWrapped(line);
+        ImGui.EndChild();
+    }
+
     private void DrawCrafting()
     {
         var c = plugin.Config;
         var changed = false;
+        if (ImGui.Button(showBagPlan ? "Back to the crafting list" : "Plan turn-ins from bag"))
+            showBagPlan = !showBagPlan;
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Lists the tradecraft leves you can hand in right now with what's in your bags, every crafter.");
+        if (showBagPlan)
+        {
+            DrawBagPlan();
+            return;
+        }
         ImGui.TextWrapped("Makes a Teamcraft import link or an Artisan crafting list for the turn-in items of tradecraft leves. " +
                           "Teamcraft works out the intermediates itself; for Artisan, Leve Mammet adds them. " +
                           "HQ follows the leve plan (HQ when that pays). Only leves you can take now are included.");
@@ -444,12 +490,12 @@ public sealed class MainWindow : ThemedWindow
 
         ImGui.TextUnformatted($"Phase {current.Number}" + (current.Focus.Length > 0 ? $" · {current.Focus}" : "") + $" · {s.Allowances} allowances, +3 in {Fmt.Until(DateTime.UtcNow, s.NextTickUtc)}");
         ImGui.TextColored(Widget.Grey,
-            $"Up to {plugin.Config.BatchSize} allowances per session, leves already in your journal first. " +
+            $"Up to {plugin.Config.BatchSize} allowances per session: your journal first, then leves you can hand in from your bags. " +
             "Amber dots are in your journal. Right-click a leve to skip it until the next allowances.");
         if (plugin.Plan.Doc == null)
             ImGui.TextColored(Widget.Amber, "Working out gil and turn-in items...");
         if (current.Number == 3 && plugin.TradeOrder != null)
-            ImGui.TextColored(Widget.Grey, "Tradecraft follows the material order, every crafter (Materials tab).");
+            ImGui.TextColored(Widget.Grey, "Other tradecraft follows the material order, every crafter (Materials tab).");
         else if (current.Number == 3 && plugin.Config.TradecraftOrder != 0)
             ImGui.TextColored(Widget.Grey, "The material order is still being built (counting what you hold); level order until then.");
         ImGui.Separator();
@@ -457,6 +503,13 @@ public sealed class MainWindow : ThemedWindow
         if (plugin.Batch is { } batch)
         {
             todayView.Draw(batch);
+            if (batch.MoreReady > 0)
+            {
+                ImGui.TextColored(Widget.Green, $"{batch.MoreReady} more leves are ready to hand in from your bags.");
+                ImGui.SameLine();
+                if (ImGui.SmallButton("Show them all"))
+                    showBagPlan = selectCrafting = true;
+            }
             DrawTodayArtisan(batch);
             DrawAllaganButton();
         }

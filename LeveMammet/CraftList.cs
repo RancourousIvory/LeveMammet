@@ -158,8 +158,9 @@ public static class CraftPlanner
     /// for before "craft it" ones, then net gil per allowance. <paramref name="allowances"/> below 0 means no cap.
     /// </summary>
     /// <param name="order">The order to take new leves in (e.g. the material order); null = <see cref="LevelOrder"/>.</param>
+    /// <param name="ready">Leves you can already hand in: they use your next allowances, so they go before the order.</param>
     public static List<(LeveInfo Leve, int Times)> PickLeves(IEnumerable<LeveInfo> candidates, IReadOnlyCollection<uint> journal,
-        int allowances, PlanFile plan, IReadOnlyList<LeveInfo>? order = null)
+        int allowances, PlanFile plan, IReadOnlyList<LeveInfo>? order = null, IReadOnlyList<TurnIn>? ready = null)
     {
         var all = candidates.ToList();
         var picked = all.Where(l => journal.Contains(l.Id)).Select(l => (l, 1)).ToList();
@@ -175,6 +176,13 @@ public static class CraftPlanner
             // Leves the order doesn't cover (shouldn't happen) go last, in level order.
             fresh = freshSet.Where(l => rank.ContainsKey(l.Id)).OrderBy(l => rank[l.Id])
                 .Concat(LevelOrder(freshSet.Where(l => !rank.ContainsKey(l.Id)), plan));
+        }
+        if (ready is { Count: > 0 })
+        {
+            var rank = new Dictionary<uint, int>();
+            for (var i = 0; i < ready.Count; i++)
+                rank.TryAdd(ready[i].Leve.Id, i);
+            fresh = fresh.OrderBy(l => rank.GetValueOrDefault(l.Id, int.MaxValue)); // stable: the rest keep their order
         }
         picked.AddRange((allowances < 0 ? fresh : fresh.Take(allowances)).Select(l => (l, 1)));
         return picked;
@@ -206,8 +214,10 @@ public static class CraftPlanner
         return (Avg(first), Avg(second));
     }
 
+    /// <param name="ready">Leves whose turn-ins you already hold: what you hold counts in either quality, so nothing is
+    /// crafted for them.</param>
     public static List<CraftNeed> NeedsFor(IEnumerable<(LeveInfo Leve, int Times)> leves, PlanFile plan, bool hqWithoutPlan,
-        bool onlyCraftIt)
+        bool onlyCraftIt, IReadOnlyDictionary<uint, TurnIn>? ready = null)
     {
         var list = new List<CraftNeed>();
         foreach (var (l, times) in leves)
@@ -217,6 +227,11 @@ public static class CraftPlanner
             var p = plan[l.Id];
             if (onlyCraftIt && p?.CraftIt != true)
                 continue;
+            if (ready != null && ready.TryGetValue(l.Id, out var t))
+            {
+                list.Add(new CraftNeed(l.TurnInItem, t.Items, false, l.ClassJobId, l.Name));
+                continue;
+            }
             var turnIns = 1 + (p?.ExtraTurnIns ?? 0);
             var hq = p != null && p.Mode is "HQ" or "NQ" ? p.Hq : hqWithoutPlan;
             list.Add(new CraftNeed(l.TurnInItem, l.TurnInQty * turnIns * times, hq, l.ClassJobId, l.Name));
