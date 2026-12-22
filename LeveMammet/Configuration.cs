@@ -88,5 +88,8 @@ public class Configuration : IPluginConfiguration
     /// <summary>Leves skipped by hand (right-click), until the given time (UTC; the next allowance tick).</summary>
     public Dictionary<uint, DateTime> Skipped { get; set; } = new();
 
+    /// <summary>Retainer id → name, learned when the game has the list (after a summoning bell), for the turn-in plan.</summary>
+    public Dictionary<ulong, string> RetainerNames { get; set; } = new();
+
     public void Save() => Plugin.PluginInterface.SavePluginConfig(this);
 }

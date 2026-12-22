@@ -280,6 +280,8 @@ public sealed class MainWindow : ThemedWindow
 
     private bool showBagPlan;
     private string bagPartial = "";
+    private string bagAway = "";
+    private List<string> bagFetch = new();
     private Batch? bagPlan;
     private string bagSummary = "";
     private List<string> bagLeftOut = new();
@@ -294,7 +296,9 @@ public sealed class MainWindow : ThemedWindow
         if (bagPlan == null || bagPlanFor != plugin.State.ReadUtc)
         {
             bagPlanFor = plugin.State.ReadUtc;
-            (bagPlan, var leftOut) = plugin.BuildBagPlan();
+            (bagPlan, var leftOut, var fetch, var away) = plugin.BuildBagPlan();
+            bagFetch = fetch.Select(f => $"{f.Where}: {f.Qty}× {(f.Hq ? "HQ " : "")}{f.Name}").ToList();
+            bagAway = away ? "" : "Retainers and saddlebag not counted: Allagan Tools isn't answering.";
             bagSummary = $"{bagPlan.Rows.Count()} leves ready, {bagPlan.NewAllowances} of your {plugin.State.Allowances} allowances" +
                          (bagPlan.MoreReady > 0 ? $"; {bagPlan.MoreReady} more ready when you have the allowances" : "");
             var partial = bagPlan.Rows.Where(r => r.Ready is { Missing: > 0 }).ToList();
@@ -302,15 +306,26 @@ public sealed class MainWindow : ThemedWindow
                          $"({partial.Sum(r => r.Ready!.More)} items short). Handing in now gives up the rest; the crafting list makes what's missing.";
             bagLeftOut = leftOut.Select(x => $"{x.Item}: {x.Why}").ToList();
         }
-        ImGui.TextColored(Widget.Grey, "Grouped by levemete, most XP per allowance first. Right-click a leve to skip it until the next allowances.");
+        ImGui.TextColored(Widget.Grey, "Counts your bags, retainers and saddlebag. Grouped by levemete, most XP per allowance first. Right-click a leve to skip it until the next allowances.");
+        if (bagAway.Length > 0)
+            ImGui.TextColored(Widget.Amber, bagAway);
         ImGui.TextColored(Widget.Green, bagSummary);
         if (bagPlan.NewAllowances > 0 && bagPlan.Rows.Count() > Batcher.JournalMax)
             ImGui.TextColored(Widget.Grey, $"The journal holds {Batcher.JournalMax} leves at a time: hand some in, then accept more.");
         if (bagPartial.Length > 0)
             ImGui.TextColored(Widget.Amber, bagPartial);
         ImGui.BeginChild("bagplan", Vector2.Zero, true);
+        if (bagFetch.Count > 0)
+        {
+            ImGui.TextColored(Widget.Amber, "Fetch first (the levemete only takes items from your bags):");
+            ImGui.Indent();
+            foreach (var line in bagFetch)
+                ImGui.TextUnformatted(line);
+            ImGui.Unindent();
+            ImGui.Spacing();
+        }
         if (bagPlan.IsEmpty)
-            ImGui.TextColored(Widget.Grey, "Nothing in your bags can be handed in for a leve you can take now.");
+            ImGui.TextColored(Widget.Grey, "Nothing you hold can be handed in for a leve you can take now.");
         else
             bagView.Draw(bagPlan);
         if (bagLeftOut.Count > 0 && ImGui.CollapsingHeader($"Turn-in items you hold that aren't in the plan ({bagLeftOut.Count})###leftout"))
@@ -326,7 +341,7 @@ public sealed class MainWindow : ThemedWindow
         if (ImGui.Button(showBagPlan ? "Back to the crafting list" : "Plan turn-ins from bag"))
             showBagPlan = !showBagPlan;
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Lists the tradecraft leves you can hand in right now with what's in your bags, every crafter.");
+            ImGui.SetTooltip("Lists the tradecraft leves you can hand in with what you hold, every crafter: bags, retainers and saddlebag\n(retainers through Allagan Tools). Items outside your bags are listed to fetch first.");
         ImGui.SameLine();
         DrawRepeatChoice();
         if (showBagPlan)

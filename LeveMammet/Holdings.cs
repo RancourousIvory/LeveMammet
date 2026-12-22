@@ -56,6 +56,7 @@ public sealed unsafe class Holdings
     public void Reset()
     {
         counts.Clear();
+        away = null;
         queue.Clear();
         passStarted = DateTime.MinValue;
         Pass = 0;
@@ -147,6 +148,37 @@ public sealed unsafe class Holdings
     }
 
     private DateTime askAgain = DateTime.MinValue;
+
+    private readonly ICallGateSubscriber<ulong, HashSet<ulong[]>> characterItems =
+        Plugin.PluginInterface.GetIpcSubscriber<ulong, HashSet<ulong[]>>("AllaganTools.GetCharacterItems");
+    private (DateTime At, AwayStock Stock)? away;
+
+    /// <summary>
+    /// Leve turn-in items in your retainers' bags and your saddlebag, as Allagan Tools last saw them; null without
+    /// Allagan Tools. Asked at most every 10 seconds: one call per retainer, each listing everything it holds.
+    /// </summary>
+    public AwayStock? Away(Func<uint, bool> wanted, IReadOnlyDictionary<ulong, string> retainerNames)
+    {
+        if (away is { } a && DateTime.UtcNow - a.At < TimeSpan.FromSeconds(10))
+            return a.Stock;
+        if (Paused || Allagan() is not { } ctx)
+            return null;
+        try
+        {
+            var stacks = AwayStock.FromAllagan(characterItems.InvokeFunc(ctx.Me), "", true, wanted).ToList();
+            foreach (var id in ctx.Retainers)
+                stacks.AddRange(AwayStock.FromAllagan(characterItems.InvokeFunc(id),
+                    "retainer " + retainerNames.GetValueOrDefault(id, $"#{id % 10000}"), false, wanted));
+            var stock = new AwayStock(stacks);
+            away = (DateTime.UtcNow, stock);
+            return stock;
+        }
+        catch (Exception e)
+        {
+            NotAvailable(e);
+            return null;
+        }
+    }
 
     private void NotAvailable(Exception e)
     {

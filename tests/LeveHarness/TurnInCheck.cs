@@ -138,6 +138,31 @@ static class TurnInCheck
         Expect(j[0].Leve.Id == last && j[0].InJournal, "a ready journal leve comes first");
         Expect(TurnIns.Fit(j, 0, 0).Count == 1, "without allowances only journal leves are planned");
 
+        // Retainers and the saddlebag count for the bag plan, fetched first; today's leves still use the bags alone.
+        Console.WriteLine("\n-- with retainers and the saddlebag");
+        var away = new AwayStock(items.Where(i => i.Place is "retainer" or "saddlebag")
+            .Select(i => new AwayStack(i.Id, i.Hq, i.Qty, i.Place == "saddlebag" ? "saddlebag" : "retainer")).ToList());
+        int All(uint id, bool hq) => Bag(id, hq) + away.Count(id, hq);
+        var bagOnly = TurnIns.Ready(data, Snap(99, Bag), [], none);
+        var withAway = TurnIns.Ready(data, Snap(99, All), [], none);
+        Expect(withAway.Count > bagOnly.Count, $"{withAway.Count} leves ready counting retainers, {bagOnly.Count} from the bags alone");
+        CheckAgainstSheets(gd, withAway, All);
+        var (fetched, fetch) = TurnIns.Fetches(TurnIns.Fit(withAway, 100), Bag, away);
+        Expect(fetch.GroupBy(f => (f.Where, f.Item, f.Hq)).All(g => g.Sum(f => f.Qty) <= away.Stacks.Where(s => s.Where == g.Key.Where && s.Item == g.Key.Item && s.Hq == g.Key.Hq).Sum(s => s.Qty)),
+            $"{fetch.Sum(f => f.Qty)} items to fetch, none more than the retainers and saddlebag hold");
+        foreach (var g in fetched.GroupBy(t => t.Leve.TurnInItem))
+            foreach (var hq in new[] { true, false })
+            {
+                var used = g.Sum(t => (hq ? t.HqTimes : t.NqTimes) * t.Leve.TurnInQty);
+                var got = fetch.Where(f => f.Item == g.Key && f.Hq == hq).Sum(f => f.Qty);
+                if (used != Math.Min(used, Bag(g.Key, hq)) + got)
+                    Expect(false, $"  {g.First().Leve.TurnInName} {(hq ? "HQ" : "NQ")}: hands in {used}, bags {Bag(g.Key, hq)} + fetched {got}");
+            }
+        Expect(fetched.Where(t => t.Fetch.Length == 0).All(t => bagOnly.Any(b => b.Leve.TurnInItem == t.Leve.TurnInItem)), "the bags are used before anything is fetched");
+        Expect(fetched.Count(t => t.Fetch.Length > 0) > 0, $"{fetched.Count(t => t.Fetch.Length > 0)} leves need something fetched");
+        foreach (var f in fetch.Take(5))
+            Console.WriteLine($"     {f.Where}: {f.Qty}× {(f.Hq ? "HQ " : "")}{f.Name}");
+
         Console.WriteLine("\n== Repeat turn-ins on this bag");
         bad += RepeatCheck.Run(gd, data, sheets, Path.GetDirectoryName(doneFile)!, done, Bag);
         Console.WriteLine($"\n{(bad == 0 ? "All turn-in checks pass" : $"{bad} turn-in checks FAILED")}");

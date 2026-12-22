@@ -18,6 +18,13 @@ public sealed class PlayerSnapshot
     /// <summary>The level cap: a class there gets no XP from leves.</summary>
     public int LevelCap { get; init; } = 100;
 
+    /// <summary>The same character counting other items as in the bags (the turn-in plan adds retainers).</summary>
+    public PlayerSnapshot WithItems(Func<uint, bool, int> count) => new()
+    {
+        IsDone = IsDone, ClassLevel = ClassLevel, CombatLevel = CombatLevel, LevelCap = LevelCap,
+        GrandCompany = GrandCompany, IsUnlocked = IsUnlocked, ItemCount = count,
+    };
+
     /// <summary>1 Maelstrom, 2 Twin Adder, 3 Immortal Flames, 0 none.</summary>
     public int GrandCompany { get; init; }
 

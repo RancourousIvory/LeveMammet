@@ -19,6 +19,7 @@
     <Compile Include="..\..\LeveMammet\Batch.cs" />
     <Compile Include="..\..\LeveMammet\TurnIns.cs" />
     <Compile Include="..\..\LeveMammet\Repeats.cs" />
+    <Compile Include="..\..\LeveMammet\Away.cs" />
     <Compile Include="..\..\LeveMammet\CraftList.cs" />
     <Compile Include="..\..\LeveMammet\ArtisanList.cs" />
     <Compile Include="..\..\LeveMammet\Materials.cs" />

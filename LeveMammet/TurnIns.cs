@@ -25,6 +25,9 @@ public sealed record TurnIn(LeveInfo Leve, bool InJournal, int HqTimes, int NqTi
     /// <summary>Items held towards a missing turn-in, too few for one.</summary>
     public int Part { get; init; }
 
+    /// <summary>Where to fetch items from first ("retainer Mimi: 3"), or "" when the bags hold them all.</summary>
+    public string Fetch { get; init; } = "";
+
     public double XpPerAllowance => (double)Xp / Math.Max(1, Leve.Cost);
     public double GilPerAllowance => (double)Gil / Math.Max(1, Leve.Cost);
 
@@ -172,6 +175,49 @@ public static class TurnIns
             fit.Add(t);
         }
         return fit;
+    }
+
+    /// <summary>
+    /// Which of the planned turn-ins' items have to be fetched first: the bags are used up first, in plan order, then the
+    /// retainers and saddlebag, the place with the most of the item first. Each turn-in gets its <see cref="TurnIn.Fetch"/>.
+    /// </summary>
+    public static (List<TurnIn> Planned, List<FetchLine> Fetch) Fetches(IReadOnlyList<TurnIn> planned, Func<uint, bool, int> bags, AwayStock away)
+    {
+        var bagLeft = new Dictionary<(uint, bool), int>();
+        var stackLeft = away.Stacks.Select(s => s.Qty).ToArray();
+        var lines = new Dictionary<(string, uint, bool), int>();
+        var list = new List<TurnIn>();
+        foreach (var t in planned)
+        {
+            var l = t.Leve;
+            var from = new Dictionary<string, int>();
+            foreach (var (hq, times) in new[] { (true, t.HqTimes), (false, t.NqTimes) })
+            {
+                var key = (l.TurnInItem, hq);
+                var need = times * l.TurnInQty;
+                var inBag = Math.Min(need, bagLeft.TryGetValue(key, out var b) ? b : bags(l.TurnInItem, hq));
+                bagLeft[key] = (bagLeft.TryGetValue(key, out var b2) ? b2 : bags(l.TurnInItem, hq)) - inBag;
+                need -= inBag;
+                var order = Enumerable.Range(0, stackLeft.Length)
+                    .Where(i => away.Stacks[i].Item == l.TurnInItem && away.Stacks[i].Hq == hq && stackLeft[i] > 0)
+                    .GroupBy(i => away.Stacks[i].Where).OrderByDescending(g => g.Sum(i => stackLeft[i]));
+                foreach (var g in order)
+                    foreach (var i in g)
+                    {
+                        if (need == 0)
+                            break;
+                        var take = Math.Min(need, stackLeft[i]);
+                        stackLeft[i] -= take;
+                        need -= take;
+                        from[g.Key] = from.GetValueOrDefault(g.Key) + take;
+                        lines[(g.Key, l.TurnInItem, hq)] = lines.GetValueOrDefault((g.Key, l.TurnInItem, hq)) + take;
+                    }
+            }
+            list.Add(from.Count == 0 ? t : t with { Fetch = string.Join(", ", from.Select(f => $"{f.Key}: {f.Value}")) });
+        }
+        var names = planned.GroupBy(t => t.Leve.TurnInItem).ToDictionary(g => g.Key, g => g.First().Leve.TurnInName);
+        return (list, lines.Select(x => new FetchLine(x.Key.Item1, x.Key.Item2, names[x.Key.Item2], x.Key.Item3, x.Value))
+            .OrderBy(f => f.Where).ThenBy(f => f.Name).ToList());
     }
 
     /// <summary>Turn-in items you hold that the plan doesn't use, each with the reason for its most promising leve.</summary>

@@ -678,16 +678,44 @@ public sealed class Plugin : IDalamudPlugin
         .ToDictionary(t => t.Leve.Id);
 
     /// <summary>
-    /// What to hand in right now from your bags, every crafter, for all the allowances you have; and the turn-in items you
+    /// What to hand in right now, every crafter, for all the allowances you have; and the turn-in items you
     /// hold that it leaves out. The journal's 16 slots don't limit it: they free up again as you hand leves in.
     /// </summary>
-    public (Batch Plan, List<LeftOut> LeftOut) BuildBagPlan()
+    /// Items in your retainers and saddlebag count too (through Allagan Tools): the fetch list says what to take out
+    /// first. <c>Away</c> is false when they couldn't be read.
+    /// </summary>
+    public (Batch Plan, List<LeftOut> LeftOut, List<FetchLine> Fetch, bool Away) BuildBagPlan()
     {
-        var snap = State.Snapshot(Data);
+        var bags = State.Snapshot(Data);
+        RememberRetainers();
+        var away = Holdings.Away(TurnInItems.Contains, Config.RetainerNames);
+        var snap = away == null ? bags : bags.WithItems((i, hq) => bags.ItemCount(i, hq) + away.Count(i, hq));
         var ready = ReadyNow(snap);
-        var planned = TurnIns.Fit(ready, State.Allowances);
+        var (planned, fetch) = TurnIns.Fetches(TurnIns.Fit(ready, State.Allowances), bags.ItemCount, away ?? AwayStock.None);
+        // The saddlebag is counted once Allagan Tools answers, so only the Armoury Chest is left to mention.
+        Func<uint, string> elsewhere = away == null ? State.Elsewhere : i => State.Elsewhere(i) == "Armoury Chest" ? "Armoury Chest" : "";
         return (Batcher.FromBag(Plan, ready, planned),
-            TurnIns.NotPlanned(Data, snap, ready, planned, Config.Skipped.Keys.ToHashSet(), State.Elsewhere));
+            TurnIns.NotPlanned(Data, snap, ready, planned, Config.Skipped.Keys.ToHashSet(), elsewhere), fetch, away != null);
+    }
+
+    private HashSet<uint>? turnInItems;
+    private HashSet<uint> TurnInItems => turnInItems ??= Data.Leves.Where(l => l.Kind == LeveKind.Trade && l.TurnInItem != 0).Select(l => l.TurnInItem).ToHashSet();
+
+    /// <summary>Keeps your retainers' names (the game lists them once you've used a summoning bell this session).</summary>
+    private unsafe void RememberRetainers()
+    {
+        var rm = FFXIVClientStructs.FFXIV.Client.Game.RetainerManager.Instance();
+        if (rm == null)
+            return;
+        var changed = false;
+        foreach (ref var r in rm->Retainers)
+            if (r.RetainerId != 0 && r.NameString.Length > 0 && Config.RetainerNames.GetValueOrDefault(r.RetainerId) != r.NameString)
+            {
+                Config.RetainerNames[r.RetainerId] = r.NameString;
+                changed = true;
+            }
+        if (changed)
+            Config.Save();
     }
 
     /// <summary>New leves a crafter list plans for: the typed number, your allowances now, or −1 for no cap.</summary>

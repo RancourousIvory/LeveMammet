@@ -78,7 +78,7 @@ A tradecraft leve is ready when your bags hold enough of its item, in either qua
 - Ready leves are ranked by XP per allowance (HQ pays double; every turn-in you hold counts), then gil per allowance. A class at the level cap gets no XP, so there gil decides. The list is grouped by levemete, the best leve's levemete first.
 - HQ items are handed in first (NQ first with **Achievement only**, below). One turn-in is never made up of both qualities.
 - When two leves want the same item, it's only counted for one of them.
-- Only the four inventory bags count. Items in the Armoury Chest or saddlebag have to be moved to your bags first; the bag plan lists those.
+- Today's leves count only the four inventory bags. **Plan turn-ins from bag** also counts your retainers and saddlebag, through Allagan Tools (each retainer as it was the last time you opened it). The levemete only takes items from your bags, so the plan starts with a **Fetch first** list, by retainer, and those rows say `fetch`. Your bags are used first. Retainers' names show once you've used a summoning bell. Items in the Armoury Chest have to be moved by hand; the plan lists those.
 - Ready rows show `in bag`, with what handing them in pays. When more are ready than fit in the session, **Show them all** opens the full plan.
 
 | Phase | Picks |
