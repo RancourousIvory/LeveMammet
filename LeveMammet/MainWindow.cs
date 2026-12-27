@@ -620,7 +620,7 @@ public sealed class MainWindow : ThemedWindow
 
     private string todayArtisanStatus = "";
 
-    /// <summary>Two buttons under today's leves: copy an Artisan list of the turn-in items, or of them and their prerequisites.</summary>
+    /// <summary>Buttons under today's leves: copy an Artisan list of the turn-in items, or of them and their prerequisites, or make an Allagan Tools craft list.</summary>
     private void DrawTodayArtisan(Batch batch)
     {
         if (!batch.Rows.Any(r => r.Leve.Kind == LeveKind.Trade))
@@ -638,14 +638,33 @@ public sealed class MainWindow : ThemedWindow
             ImGui.SetTooltip("Also crafts the intermediates the plan crafts (all the way down), deepest first,\n" +
                              "so Artisan makes them before the turn-in items. Ones cheaper to buy are left\n" +
                              "out: they're on the buy list.");
+        ImGui.SameLine();
+        if (ImGui.Button("Allagan Tools craft list"))
+            SendTodayAllagan();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Makes a craft list in Allagan Tools of the items today's tradecraft leves turn in.\n" +
+                             "Allagan Tools works out the ingredients itself. It can't be told which items should\n" +
+                             "be HQ: set that on the list. Its other lists aren't touched.");
         if (todayArtisanStatus.Length > 0)
-            ImGui.TextColored(Widget.Grey, todayArtisanStatus);
+            ImGui.TextColored(todayWarn ? Widget.Amber : Widget.Grey, todayArtisanStatus);
+    }
+
+    private bool todayWarn;
+
+    private void SendTodayAllagan()
+    {
+        if (!plugin.State.Valid)
+            return;
+        var result = plugin.SendTodayToAllagan();
+        todayArtisanStatus = result.Message;
+        todayWarn = !result.Ok;
     }
 
     private void CopyTodayArtisan(bool intermediates)
     {
         if (!plugin.State.Valid)
             return;
+        todayWarn = false;
         var ap = plugin.BuildArtisanPlan(0, plugin.Config.CraftClass, intermediates);
         if (ap.IsEmpty)
         {

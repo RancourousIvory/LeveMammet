@@ -7,7 +7,7 @@ A Dalamud plugin (API 15) that runs a leve achievement plan in game: leve allowa
 
 **Self-contained.** The plugin prices every leve itself: market prices from Universalis, NPC vendor prices and rewards from the game files, and who gives each leve from a table it ships with.
 
-Everything in game is read-only: it reads QuestManager, PlayerState and inventories, and never sends anything to the game server. Its only network use is Universalis's public market API. One optional feature, [off by default](#allagan-tools-retired-leve-materials), edits another plugin's config file.
+Everything in game is read-only: it reads QuestManager, PlayerState and inventories, and never sends anything to the game server. Its only network use is Universalis's public market API. **Allagan Tools craft list** adds a list to Allagan Tools through its own plugin calls, only when you click it. One optional feature, [off by default](#allagan-tools-retired-leve-materials), edits another plugin's config file.
 
 ## What's in this version
 
@@ -24,7 +24,7 @@ Everything in game is read-only: it reads QuestManager, PlayerState and inventor
 
 **`/leve` window:**
 
-- **Today:** today's leves with gil per row (Payroll gil and net after buying), the batch total, and the leves you've skipped. Two buttons copy an Artisan crafting list of today's tradecraft turn-ins: **Artisan list: turn-in items**, or **Artisan list + prerequisites**, which also crafts the intermediates the plan crafts, deepest first. Ingredients cheaper to buy, or already held, are left out (they're on the buy list). Import it in Artisan with Crafting Lists → Import List From Clipboard (Artisan Export).
+- **Today:** today's leves with gil per row (Payroll gil and net after buying), the batch total, and the leves you've skipped. Two buttons copy an Artisan crafting list of today's tradecraft turn-ins: **Artisan list: turn-in items**, or **Artisan list + prerequisites**, which also crafts the intermediates the plan crafts, deepest first. Ingredients cheaper to buy, or already held, are left out (they're on the buy list). Import it in Artisan with Crafting Lists → Import List From Clipboard (Artisan Export). A third button, [**Allagan Tools craft list**](#allagan-tools-todays-craft-list), sends the turn-in items to Allagan Tools.
 - **Plan:** the six phases with allowances and days left at 6 a day, then the leves you can take now for the current phase, grouped by levemete (lowest level first for tradecraft, highest for the other phases). Click the flag to put the levemete on the map.
 - **Checks:** the raw values the plugin reads (allowances, next tick in local and UTC, GC, class levels, done counts per class, journal). Use this to confirm the reads in game.
 - **Settings:** widget options, cap warning, pinning a phase, allowances per session, and market prices (data center, home world, keep fresh, age limits, **Refresh all prices now**).
@@ -198,6 +198,17 @@ The plugin keeps its own prices fresh: your data center (cheapest listing on any
   - The Today tab, the buy-list tooltip and Settings say "Prices as of …" (the **oldest** item's fetch), how many are stale, and the last run's result.
   - Buy-list lines and leve tooltips add "market data uploaded N days ago" when Universalis's data for that item is over a day old: a fresh fetch of a market nobody has looked at is still an old price.
 
+## Allagan Tools: today's craft list
+
+**Allagan Tools craft list** on the Today tab makes a craft list in Allagan Tools called "Leve Mammet: today" and the date, with the items today's tradecraft leves turn in. There's no clipboard step, and Allagan Tools keeps running.
+
+- It has the same turn-in items as the Artisan button: the amounts follow your repeat turn-ins choice, and the Crafting tab's settings for subtracting what you carry and for "craft it" leves apply.
+- Allagan Tools works out the ingredients itself, and counts each item down as you craft it.
+- Allagan Tools' call has no HQ option. The message after the click says how many items should be HQ; set that on the list in Allagan Tools.
+- Clicking again with nothing changed doesn't make a copy. If the plan has changed, you get another list with a number after the name. Leve Mammet never changes or deletes lists, so remove old ones in Allagan Tools.
+
+It was written against Allagan Tools 1.15.1.1.
+
 ## Allagan Tools: retired leve materials
 
 **Off by default.** Turn it on in Settings under **Allagan Tools**. It unloads Allagan Tools for about 10 seconds and edits its config file, which Allagan Tools doesn't support, so a future version of it could break the list. It was written against Allagan Tools 1.15.
@@ -294,6 +305,7 @@ dotnet run -c Release --project tests/LeveHarness
 | `--vendors` | Vendor NPCs found for vendor-sold items |
 | `--materials` | Where-used index, brute force, Teamcraft comparison, inventory snapshot. Set `LEVE_CHARACTER` (`Name@World`, also in your `game_done.json`), `TEAMCRAFT_DATA` and `LEVE_SNAPSHOTS` first |
 | `--allagan` | The Allagan Tools list, written into a copy of your own Allagan Tools config |
+| `--craftlist` | Today's items sent to a stand-in for Allagan Tools' craft lists: amounts, repeat clicks, partly crafted lists, and Allagan Tools missing |
 | `--update-givers` | Rewrites `givers.json` from FFXIVCollect |
 
 As of 2026-11-21, all 1,740 FFXIVCollect leves match the game's `Leve` rows by id, name and class. The sheet has 17 more rows that no levemete offers (several still have Japanese placeholder names), and `LeveData.Unused` leaves them out.

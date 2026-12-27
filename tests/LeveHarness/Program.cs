@@ -66,6 +66,11 @@ if (args.Contains("--allagan"))
         args.SkipWhile(a => a != "--allagan").Skip(1).FirstOrDefault() ?? Path.Combine(Path.GetTempPath(), "levemammet-allagan"));
     return;
 }
+if (args.Contains("--craftlist"))
+{
+    Environment.ExitCode = AllaganCraftsCheck.Run(data, new RecipeData(new LuminaSheets(new GameData(sqpack))), scored);
+    return;
+}
 if (args.Contains("--repeats"))
 {
     using var made = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(planData, "game_done.json")));

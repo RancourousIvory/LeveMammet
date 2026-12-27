@@ -66,6 +66,19 @@ public sealed class Plugin : IDalamudPlugin
     public MaterialIndex? Materials { get; private set; }
 
     public AllaganSync Allagan { get; } = new();
+
+    private readonly AllaganCraftIpc allaganCrafts = new();
+
+    /// <summary>Makes an Allagan Tools craft list of the items today's tradecraft leves still need (Today tab).</summary>
+    public AllaganCrafts.Result SendTodayToAllagan()
+    {
+        if (Allagan.Busy)
+            return new(false, "Allagan Tools is reloading. Try again in a moment.");
+        var result = AllaganCrafts.Send(allaganCrafts, BuildCraftPlan(0, Config.CraftClass), $"Leve Mammet: today {DateTime.Now:MMM d}");
+        if (!result.Ok)
+            Log.Warning($"Leve Mammet: craft list: {result.Message}");
+        return result;
+    }
     private HashSet<uint>? submarineMaterials;
 
     /// <summary>Items that go into submersible parts, all the way down: never on the retired list.</summary>

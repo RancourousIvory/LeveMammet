@@ -22,6 +22,7 @@
     <Compile Include="..\..\LeveMammet\Away.cs" />
     <Compile Include="..\..\LeveMammet\CraftList.cs" />
     <Compile Include="..\..\LeveMammet\ArtisanList.cs" />
+    <Compile Include="..\..\LeveMammet\AllaganCrafts.cs" />
     <Compile Include="..\..\LeveMammet\Materials.cs" />
     <Compile Include="..\..\LeveMammet\PriceAge.cs" />
     <Compile Include="..\..\LeveMammet\Vendors.cs" />
