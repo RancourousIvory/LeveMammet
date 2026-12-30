@@ -71,6 +71,14 @@ if (args.Contains("--craftlist"))
     Environment.ExitCode = AllaganCraftsCheck.Run(data, new RecipeData(new LuminaSheets(new GameData(sqpack))), scored);
     return;
 }
+if (args.Contains("--usefirst"))
+{
+    using var made = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(planData, "game_done.json")));
+    Environment.ExitCode = UseFirstCheck.Run(data, new LuminaSheets(new GameData(sqpack)), scored, made.RootElement.GetProperty("characters")
+        .EnumerateObject().First().Value.GetProperty("done").EnumerateArray().Select(e => e.GetUInt32()).ToHashSet(),
+        args.SkipWhile(a => a != "--usefirst").Skip(1).FirstOrDefault());
+    return;
+}
 if (args.Contains("--repeats"))
 {
     using var made = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(planData, "game_done.json")));

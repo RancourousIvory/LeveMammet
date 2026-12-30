@@ -541,6 +541,8 @@ public sealed class MainWindow : ThemedWindow
             "Amber dots are in your journal. Right-click a leve to skip it until the next allowances.");
         if (plugin.Plan.Doc == null)
             ImGui.TextColored(Widget.Amber, "Working out gil and turn-in items...");
+        if (plugin.ListedLeves.Count > 0)
+            ImGui.TextColored(Widget.Grey, "Next come leves that use an item on your \"use first\" list (Materials tab).");
         if (current.Number == 3 && plugin.TradeOrder != null)
             ImGui.TextColored(Widget.Grey, "Other tradecraft follows the material order, every crafter (Materials tab).");
         else if (current.Number == 3 && plugin.Config.TradecraftOrder != 0)
@@ -747,6 +749,8 @@ public sealed class MainWindow : ThemedWindow
             ImGui.TextWrapped(gilLine);
 
         ImGui.Spacing();
+        if (ImGui.CollapsingHeader($"Use these items first ({c.UseFirstItems.Count})###usefirst", ImGuiTreeNodeFlags.DefaultOpen))
+            DrawUseFirst();
         if (ImGui.CollapsingHeader($"Held, but no leve you haven't done uses them ({retiredHeldCount})"))
         {
             ImGui.TextColored(Widget.Grey, "Other recipes, custom deliveries or Grand Company turn-ins may still want these: check before selling.");
@@ -782,6 +786,138 @@ public sealed class MainWindow : ThemedWindow
                 ImGui.EndTable();
             }
         }
+    }
+
+    private string useFirstInput = "";
+    private string useFirstMatchedFor = "";
+    private List<(uint Item, string Name)> useFirstMatches = new();
+    private string useFirstStatus = "";
+    private bool useFirstWarn;
+
+    /// <summary>One line of the "use first" table, remade after each read of the game (about once a second) or a change.</summary>
+    private sealed record UseFirstRow(uint Item, string Name, string Held, string Needed, string Leves);
+
+    private List<UseFirstRow> useFirstRows = new();
+    private DateTime useFirstRowsFor;
+
+    private List<UseFirstRow> UseFirstRows()
+    {
+        if (useFirstRowsFor == plugin.State.ReadUtc || plugin.Materials is not { } idx)
+            return useFirstRows;
+        useFirstRowsFor = plugin.State.ReadUtc;
+        var snap = plugin.State.Snapshot(plugin.Data);
+        return useFirstRows = plugin.Config.UseFirstItems.Select(i =>
+        {
+            var users = (idx.Users.GetValueOrDefault(i) ?? new()).Where(u => !u.Leve.Large).ToList();
+            return new UseFirstRow(i, plugin.Recipes.Name(i), Fmt.N(plugin.Holdings.Get(i).Total), users.Count == 0 ? "" : Fmt.N(users.Sum(u => u.Amount)),
+                users.Count == 0 ? "none left" : $"{users.Count}, {users.Count(u => snap.CanTake(u.Leve))} you can take now");
+        }).ToList();
+    }
+
+    private void UseFirstEdited()
+    {
+        useFirstRowsFor = DateTime.MinValue;
+        plugin.UseFirstChanged();
+    }
+
+    /// <summary>The "use first" list: add by name or from the clipboard, and what's left to do for each item.</summary>
+    private void DrawUseFirst()
+    {
+        var c = plugin.Config;
+        ImGui.TextWrapped("Leves that need one of these items, anywhere in their recipe, go ahead of the other new leves in today's leves " +
+                          "(whatever the phase) and the capped crafting lists. Leves in your journal or ready to hand in still come first.");
+        if (ImGui.Checkbox("Do leves that use these items first", ref c.UseFirstOn))
+            UseFirstEdited();
+
+        if (ImGui.Button("Add from clipboard"))
+        {
+            var (items, unknown) = UseFirst.Parse(ImGui.GetClipboardText() ?? "", plugin.LeveItemNames());
+            var fresh = items.Where(i => !c.UseFirstItems.Contains(i)).ToList();
+            c.UseFirstItems.AddRange(fresh);
+            useFirstWarn = unknown.Count > 0 || items.Count == 0;
+            useFirstStatus = $"Added {fresh.Count} items." + (items.Count > fresh.Count ? $" {items.Count - fresh.Count} were already listed." : "") +
+                             (unknown.Count > 0 ? $" No tradecraft leve uses: {string.Join(", ", unknown.Take(10).Select(u => u.Length > 40 ? u[..40] + "…" : u))}" +
+                                                  (unknown.Count > 10 ? $" and {unknown.Count - 10} more." : ".") : "");
+            if (fresh.Count > 0)
+                UseFirstEdited();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Copy a list of item names first, one per line.");
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(220);
+        ImGui.InputTextWithHint("##usefirst", "or type an item name", ref useFirstInput, 80);
+        if (c.UseFirstItems.Count > 0)
+        {
+            ImGui.SameLine();
+            ImGui.BeginDisabled(!ImGui.GetIO().KeyCtrl);
+            if (ImGui.Button("Clear list"))
+            {
+                c.UseFirstItems.Clear();
+                useFirstStatus = "";
+                UseFirstEdited();
+            }
+            ImGui.EndDisabled();
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip("Hold Ctrl to clear the list.");
+        }
+
+        if (useFirstInput != useFirstMatchedFor)
+        {
+            useFirstMatchedFor = useFirstInput;
+            var q = useFirstInput.Trim();
+            useFirstMatches = q.Length < 2 ? new() : plugin.LeveItemNames().Where(k => k.Value.Contains(q, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(k => k.Value.StartsWith(q, StringComparison.OrdinalIgnoreCase)).ThenBy(k => k.Value)
+                .Take(8).Select(k => (k.Key, k.Value)).ToList();
+        }
+        foreach (var (item, name) in useFirstMatches)
+            if (ImGui.Selectable($"  + {name}{(c.UseFirstItems.Contains(item) ? " (listed)" : "")}###add{item}") && !c.UseFirstItems.Contains(item))
+            {
+                c.UseFirstItems.Add(item);
+                useFirstInput = useFirstStatus = "";
+                UseFirstEdited();
+            }
+        if (useFirstInput.Trim().Length >= 2 && useFirstMatches.Count == 0)
+            ImGui.TextColored(Widget.Grey, "No tradecraft leve uses an item with that name.");
+        if (useFirstStatus.Length > 0)
+        {
+            ImGui.PushTextWrapPos();
+            ImGui.TextColored(useFirstWarn ? Widget.Amber : Widget.Green, useFirstStatus);
+            ImGui.PopTextWrapPos();
+        }
+
+        if (c.UseFirstItems.Count == 0 || !ImGui.BeginTable("usefirstitems", 5, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+            return;
+        ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 24);
+        ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthFixed, 200);
+        ImGui.TableSetupColumn("You hold", ImGuiTableColumnFlags.WidthFixed, 70);
+        ImGui.TableSetupColumn("They need", ImGuiTableColumnFlags.WidthFixed, 80);
+        ImGui.TableSetupColumn("Leves left");
+        ImGui.TableHeadersRow();
+        foreach (var row in UseFirstRows())
+        {
+            ImGui.PushID((int)row.Item);
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            if (ImGui.SmallButton("×"))
+            {
+                c.UseFirstItems.Remove(row.Item);
+                UseFirstEdited();
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Take it off the list");
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(row.Name);
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(row.Held);
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(row.Needed);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("For every leve left, with everything crafted from scratch.");
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(row.Leves);
+            ImGui.PopID();
+        }
+        ImGui.EndTable();
     }
 
     /// <summary>The gil comparison (first leves you can take now, material order vs level order) and the retired-but-held list.</summary>

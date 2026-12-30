@@ -53,8 +53,8 @@ public sealed class Batch
 
 /// <summary>
 /// Picks what to do with the allowances you have now: leves already in the journal first, then up to <c>size</c>
-/// allowances of new leves: the ones you can hand in right now (<see cref="TurnIns"/>, whatever the phase), then
-/// the current phase's. Grouped by levemete.
+/// allowances of new leves: the ones you can hand in right now (<see cref="TurnIns"/>), then the ones that use an item
+/// on the "use first" list, both whatever the phase, then the current phase's. Grouped by levemete.
 /// </summary>
 public static class Batcher
 {
@@ -63,9 +63,10 @@ public static class Batcher
 
     /// <param name="tradeOrder">For phase 3: the material order (every crafter), or null for the level order of the
     /// phase's crafter.</param>
+    /// <param name="listed">Leves that use an item on the "use first" list, in the order to do them.</param>
     public static Batch Build(LeveData data, PlanFile plan, PlayerSnapshot p, PhaseStatus phase,
         int allowances, IReadOnlyList<uint> journal, int size, IReadOnlySet<uint> skipped,
-        IReadOnlyList<LeveInfo>? tradeOrder = null, RepeatRule? rule = null)
+        IReadOnlyList<LeveInfo>? tradeOrder = null, RepeatRule? rule = null, IReadOnlyList<LeveInfo>? listed = null)
     {
         // (L) leves cost 10, so phase 5 always plans at least one when you have 10 allowances.
         var budget = Math.Min(allowances, Math.Max(0, (phase.Number == 5 ? Math.Max(size, 10) : size) - journal.Count));
@@ -90,6 +91,18 @@ public static class Batcher
 
         var taken = fresh.Select(t => t.Leve.Id).ToHashSet();
         bool Open(LeveInfo l) => !journal.Contains(l.Id) && !skipped.Contains(l.Id) && !taken.Contains(l.Id);
+
+        foreach (var l in listed ?? [])
+        {
+            if (used >= budget || room == 0)
+                break;
+            if (!Open(l) || !p.CanTake(l) || used + l.Cost > budget)
+                continue;
+            rows.Add(Row(l, plan[l.Id], RowState.ToAccept, 1, bags));
+            taken.Add(l.Id);
+            used += l.Cost;
+            room--;
+        }
 
         if (phase.Number == 6)
         {

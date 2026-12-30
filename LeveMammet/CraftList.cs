@@ -160,8 +160,10 @@ public static class CraftPlanner
     /// </summary>
     /// <param name="order">The order to take new leves in (e.g. the material order); null = <see cref="LevelOrder"/>.</param>
     /// <param name="ready">Leves you can already hand in: they use your next allowances, so they go before the order.</param>
+    /// <param name="listed">Leves that use an item on the "use first" list: after the ready ones, before the order.</param>
     public static List<(LeveInfo Leve, int Times)> PickLeves(IEnumerable<LeveInfo> candidates, IReadOnlyCollection<uint> journal,
-        int allowances, PlanFile plan, IReadOnlyList<LeveInfo>? order = null, IReadOnlyList<TurnIn>? ready = null)
+        int allowances, PlanFile plan, IReadOnlyList<LeveInfo>? order = null, IReadOnlyList<TurnIn>? ready = null,
+        IReadOnlyList<LeveInfo>? listed = null)
     {
         var all = candidates.ToList();
         var picked = all.Where(l => journal.Contains(l.Id)).Select(l => (l, 1)).ToList();
@@ -177,6 +179,13 @@ public static class CraftPlanner
             // Leves the order doesn't cover (shouldn't happen) go last, in level order.
             fresh = freshSet.Where(l => rank.ContainsKey(l.Id)).OrderBy(l => rank[l.Id])
                 .Concat(LevelOrder(freshSet.Where(l => !rank.ContainsKey(l.Id)), plan));
+        }
+        if (listed is { Count: > 0 })
+        {
+            var rank = new Dictionary<uint, int>();
+            for (var i = 0; i < listed.Count; i++)
+                rank.TryAdd(listed[i].Id, i);
+            fresh = fresh.OrderBy(l => rank.GetValueOrDefault(l.Id, int.MaxValue)); // stable, like the next one
         }
         if (ready is { Count: > 0 })
         {

@@ -58,6 +58,10 @@ public class Configuration : IPluginConfiguration
     /// </summary>
     public int TradecraftOrder = 2;
 
+    /// <summary>Item ids whose leves go before the others (Materials tab), and whether that's on.</summary>
+    public List<uint> UseFirstItems { get; set; } = new();
+    public bool UseFirstOn = true;
+
     /// <summary>Re-fetch stale market prices from Universalis in the background.</summary>
     public bool AutoRefreshPrices = true;
 

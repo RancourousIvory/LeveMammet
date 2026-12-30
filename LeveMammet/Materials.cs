@@ -87,7 +87,8 @@ public sealed class MaterialIndex
 }
 
 /// <summary>One step of the material order: the material it retires and the leves that do it.</summary>
-public sealed record RetireStep(uint Material, int RetireLevel, int Opened, List<LeveInfo> Leves);
+/// <param name="Listed">The material is on the player's "use first" list.</param>
+public sealed record RetireStep(uint Material, int RetireLevel, int Opened, List<LeveInfo> Leves, bool Listed = false);
 
 /// <summary>Which material the order retires next.</summary>
 public enum RetireRule
@@ -113,8 +114,12 @@ public enum RetireRule
 /// </summary>
 public static class MaterialOrder
 {
+    /// <param name="first">Items to use first, held or not: every leve that uses one goes before the rest, the items in
+    /// the rule's order (fewest leves left, or lowest level first).</param>
+    /// <param name="firstOnly">Stop after those.</param>
     public static List<RetireStep> Build(MaterialIndex idx, IEnumerable<LeveInfo> leves, Func<uint, int> held,
-        Func<LeveInfo, int?> netPerAllowance, RetireRule rule = RetireRule.HeldFewestLeves)
+        Func<LeveInfo, int?> netPerAllowance, RetireRule rule = RetireRule.HeldFewestLeves,
+        IReadOnlySet<uint>? first = null, bool firstOnly = false)
     {
         var left = leves.Where(l => idx.ByLeve.ContainsKey(l.Id)).ToDictionary(l => l.Id);
         var users = new Dictionary<uint, HashSet<uint>>();
@@ -141,23 +146,17 @@ public static class MaterialOrder
         var blocked = idx.Users.Where(kv => kv.Value.Any(u => !left.ContainsKey(u.Leve.Id))).Select(kv => kv.Key).ToHashSet();
 
         var steps = new List<RetireStep>();
+
+        // An (L) leve that also uses a listed item doesn't matter here: the player asked for it.
+        while (first != null && TakeNext(first.Where(m => users.TryGetValue(m, out var u) && u.Count > 0), listed: true)) { }
+        if (firstOnly)
+            return steps;
+
         while (left.Count > 0)
         {
-            if (rule != RetireRule.LowestLevel)
-            {
-                var heldTargets = users.Where(kv => kv.Value.Count > 0 && held(kv.Key) > 0 && !blocked.Contains(kv.Key))
-                    .Select(kv => (m: kv.Key, n: kv.Value.Count, lvl: kv.Value.Max(id => left[id].Level)))
-                    .ToList();
-                if (heldTargets.Count > 0)
-                {
-                    var pick = (rule == RetireRule.HeldFewestLeves
-                            ? heldTargets.OrderBy(x => x.n).ThenBy(x => x.lvl)
-                            : heldTargets.OrderBy(x => x.lvl).ThenBy(x => x.n))
-                        .ThenByDescending(x => held(x.m)).ThenBy(x => x.m).First();
-                    Take(pick.m, pick.lvl, 0);
-                    continue;
-                }
-            }
+            if (rule != RetireRule.LowestLevel
+                && TakeNext(users.Where(kv => kv.Value.Count > 0 && held(kv.Key) > 0 && !blocked.Contains(kv.Key)).Select(kv => kv.Key), listed: false))
+                continue;
 
 
             // Lowest retirement level first; ties are scored on new materials opened (the costly part, so only for ties).
@@ -189,7 +188,21 @@ public static class MaterialOrder
         }
         return steps;
 
-        void Take(uint material, int level, int opened)
+        // The next of these materials by the rule, with all its leves. False when there is none left.
+        bool TakeNext(IEnumerable<uint> targets, bool listed)
+        {
+            var all = targets.Select(m => (m, n: users[m].Count, lvl: users[m].Max(id => left[id].Level))).ToList();
+            if (all.Count == 0)
+                return false;
+            var pick = (rule == RetireRule.HeldFewestLeves
+                    ? all.OrderBy(x => x.n).ThenBy(x => x.lvl)
+                    : all.OrderBy(x => x.lvl).ThenBy(x => x.n))
+                .ThenByDescending(x => held(x.m)).ThenBy(x => x.m).First();
+            Take(pick.m, pick.lvl, 0, listed);
+            return true;
+        }
+
+        void Take(uint material, int level, int opened, bool listed = false)
         {
             var group = users[material]
                 .Select(id => left[id])
@@ -199,7 +212,7 @@ public static class MaterialOrder
                 .ThenBy(l => l.Levemete, StringComparer.Ordinal)
                 .ThenBy(l => l.Id)
                 .ToList();
-            steps.Add(new RetireStep(material, level, opened, group));
+            steps.Add(new RetireStep(material, level, opened, group, listed));
             foreach (var l in group)
             {
                 left.Remove(l.Id);
@@ -210,4 +223,36 @@ public static class MaterialOrder
     }
 
     public static List<LeveInfo> Flatten(IEnumerable<RetireStep> steps) => steps.SelectMany(s => s.Leves).ToList();
+}
+
+/// <summary>The player's list of items to use first (Materials tab).</summary>
+public static class UseFirst
+{
+    /// <summary>
+    /// Reads item names from pasted text, one per line (or separated by commas, semicolons or tabs). A bullet or an
+    /// amount in front ("- ", "12x ") is ignored, and so are repeats.
+    /// </summary>
+    /// <param name="known">Every item some tradecraft leve uses, with its name.</param>
+    public static (List<uint> Items, List<string> Unknown) Parse(string text, IEnumerable<KeyValuePair<uint, string>> known)
+    {
+        var byName = known.ToLookup(k => k.Value, k => k.Key, StringComparer.OrdinalIgnoreCase);
+        var items = new List<uint>();
+        var unknown = new List<string>();
+        void Add(string part, bool split)
+        {
+            var name = System.Text.RegularExpressions.Regex.Replace(part.Trim(), @"^(?:[-*•]\s*)?(?:\d+\s*[x×]\s*)?", "").Trim();
+            if (name.Length == 0)
+                return;
+            if (byName.Contains(name))
+                items.AddRange(byName[name]);
+            else if (split && name.IndexOfAny([',', ';', '\t']) >= 0)
+                foreach (var p in name.Split(',', ';', '\t'))
+                    Add(p, false);
+            else
+                unknown.Add(name);
+        }
+        foreach (var line in text.Split('\n'))
+            Add(line, true);
+        return (items.Distinct().ToList(), unknown.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+    }
 }

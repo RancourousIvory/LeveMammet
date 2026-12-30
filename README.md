@@ -60,7 +60,7 @@ Locked leves are also kept off the gil list.
 
 ## Today's leves
 
-What to do with the allowances you have now. Leves already in your journal come first. Then come tradecraft leves you can **hand in right now** with what's in your bags, whatever the phase, and then new leves from the current phase, up to **Allowances per session** (default 6; 10 in phase 5, where an (L) leve costs 10).
+What to do with the allowances you have now. Leves already in your journal come first. Then come tradecraft leves you can **hand in right now** with what's in your bags, whatever the phase, then leves that need an item on your [use first list](#items-to-use-first), and then new leves from the current phase, up to **Allowances per session** (default 6; 10 in phase 5, where an (L) leve costs 10).
 
 ### Repeat turn-ins: Max XP or Achievement only
 
@@ -137,6 +137,18 @@ The **Materials** tab orders tradecraft leves around the materials they share in
 Within a step the leves go lowest level first, then the ones using more of what you hold, then net gil, then levemete. Once nothing you hold can be retired, the rest follow the material that retires at the lowest level, preferring leves that bring in the fewest new materials. A material that an unfinished (L) leve also uses can't be retired by normal leves, so it isn't a target. Today's leves (phase 3) and the capped crafting lists both follow the chosen order.
 
 Low-level leves alone free little, because most low-level materials you hold are also used by higher-level leves. Neither material order costs gil compared with the level order. "Fewest leves first" pays more because its leves are higher level.
+
+### Items to use first
+
+**Use these items first** (Materials tab) is a list of items you want used up before anything else. Every leve that needs one of them, anywhere in its recipe tree or as the turn-in itself, goes ahead of the other new leves:
+
+- in today's leves, whatever the phase, and in the capped crafting lists;
+- behind leves in your journal and leves you can already hand in;
+- item by item, following the order chosen above: the item with the fewest leves left first, or the one whose leves are lowest level (the level order uses this too). The order you list them in doesn't matter.
+
+Copy item names, one per line, and click **Add from clipboard**, or type part of a name and pick it. Names no tradecraft leve uses are left out and shown. The table has what you hold, what the leves left need if everything is crafted from scratch, and how many leves are left; **×** takes an item off. Untick **Do leves that use these items first** to pause the list without losing it. (L) leves aren't moved up.
+
+The list only decides which leves come first. Buying or crafting still goes by gil, and an ingot or cloth you already hold is used before a new one is made from the raw material.
 
 The tab also shows:
 - the same gil comparison for your next leves (gross gil per allowance against the level order);
@@ -296,6 +308,7 @@ dotnet run -c Release --project tests/LeveHarness
 |---|---|
 | `--repeats` | Both repeat turn-in settings on a made-up bag: turn-in counts, XP and gil against the raw sheets, and that crafting the list lets every leve be handed in in full. `--turnin` runs it on your own bag too |
 | `--turnin <file>` | What can be handed in from a saved bag, against the raw CraftLeve sheet. The bag file is your own and isn't in the repository: `{"items":[{"id":1603,"hq":true,"qty":3,"place":"bags"}],"undone":[148]}`, where `undone` takes leves off the made-up done set |
+| `--usefirst [file]` | The use-first list: pasted names, that every leve using a listed item is found and goes first in each phase and crafting list, behind the journal and ready leves. The optional file has your own item names, one per line |
 | `--parity` | Plugin scorer vs leve-plan's `update.py` on the same files (`fixtures/plan_update_py.json`): all 1,740 rows, 25 fields, and the gil list identical. Game vendor prices vs XIVAPI: identical |
 | `--prices` | Stale count shown = items fetched: 15/15 |
 | `--craft` | Buying vs crafting (held free) for every leve, the gil list before and after, Big Brush trees, the shared held pool |

@@ -340,6 +340,8 @@ public sealed class BatchView(Plugin plugin, bool detailed, bool bagOnly = false
             if (p.Gross is { } g && p.Net is { } n)
                 text += $"\nPayroll gil {Fmt.N(g)}, net {Fmt.N(n)}" + (r.Times > 1 ? " per allowance" : "");
         }
+        if (plugin.ListedItemsFor(l.Id) is { Length: > 0 } listed)
+            text += $"\n\nOn your \"use first\" list: {listed}";
         text += "\n\nRight-click: skip until the next allowances";
         return text;
     }

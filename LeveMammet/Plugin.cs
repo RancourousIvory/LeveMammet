@@ -128,6 +128,31 @@ public sealed class Plugin : IDalamudPlugin
     public List<LeveInfo>? TradeOrder => Config.TradecraftOrder != 0 && MaterialSteps.Count > 0 ? materialOrder : null;
 
     private List<LeveInfo> materialOrder = new();
+
+    /// <summary>Unfinished leves that use an item on the "use first" list, in the order to do them (empty with no list).</summary>
+    public List<LeveInfo> ListedLeves { get; private set; } = new();
+
+    private bool UseFirstActive => Config.UseFirstOn && Config.UseFirstItems.Count > 0;
+
+    /// <summary>Saves a change to the "use first" list and makes the order again.</summary>
+    public void UseFirstChanged()
+    {
+        Config.Save();
+        orderBuiltFor = -1;
+        lastRead = DateTime.MinValue;
+    }
+
+    /// <summary>Every item some tradecraft leve uses, with its name (empty until the index is built).</summary>
+    public Dictionary<uint, string> LeveItemNames()
+    {
+        if (Materials is not { } idx)
+            return new();
+        return idx.Users.Keys.Concat(idx.DoneUsers.Keys).Distinct().ToDictionary(i => i, Recipes.Name);
+    }
+
+    /// <summary>The listed items a leve uses, by name, or "" (also while the list is off).</summary>
+    public string ListedItemsFor(uint leve) => UseFirstActive && Materials?.ByLeve.GetValueOrDefault(leve) is { } uses
+        ? string.Join(", ", Config.UseFirstItems.Where(uses.ContainsKey).Select(Recipes.Name)) : "";
     private bool materialsDirty = true;
     private string materialsKey = "";
     private int orderBuiltFor = -1;
@@ -227,6 +252,7 @@ public sealed class Plugin : IDalamudPlugin
             Holdings.Reset();
             MaterialSteps = new();
             materialOrder = new();
+            ListedLeves = new();
             orderBuiltFor = -1;
         }
         Holdings.Paused = Allagan.Busy;
@@ -259,7 +285,7 @@ public sealed class Plugin : IDalamudPlugin
                 UpdateMaterials(snap);
                 timer.Mark("materials");
                 Batch = Batcher.Build(Data, Plan, snap, Current, State.Allowances, State.Journal,
-                    Config.BatchSize, SkippedNow(now), TradeOrder, Repeats(snap));
+                    Config.BatchSize, SkippedNow(now), TradeOrder, Repeats(snap), ListedLeves);
                 timer.Mark("batch");
             }
             readFailed = false;
@@ -499,7 +525,9 @@ public sealed class Plugin : IDalamudPlugin
             orderBuiltFor = -1;
         }
 
-        if (Config.TradecraftOrder == 0 || orderTask is { IsCompleted: false } || Holdings.Pass == 0)
+        if (!UseFirstActive && ListedLeves.Count > 0)
+            ListedLeves = new();
+        if ((Config.TradecraftOrder == 0 && !UseFirstActive) || orderTask is { IsCompleted: false } || Holdings.Pass == 0)
             return;
         var stamp = Holdings.Version * 4 + Config.TradecraftOrder;
         if (stamp == orderBuiltFor)
@@ -509,14 +537,17 @@ public sealed class Plugin : IDalamudPlugin
         var held = Holdings.Totals();
         var leves = Data.Leves.Where(l => l.Kind == LeveKind.Trade && !l.Large && !snap.IsDone(l.Id)).ToList();
         var npa = leves.ToDictionary(l => l.Id, l => Plan[l.Id]?.NetPerAllowance);
-        var rule = Config.TradecraftOrder == 1 ? RetireRule.HeldLowestLevel : RetireRule.HeldFewestLeves;
+        var rule = Config.TradecraftOrder == 2 ? RetireRule.HeldFewestLeves : RetireRule.HeldLowestLevel;
+        var first = UseFirstActive ? Config.UseFirstItems.ToHashSet() : null;
+        var firstOnly = Config.TradecraftOrder == 0; // the level order takes over after the listed items
         orderTask = System.Threading.Tasks.Task.Run(() =>
         {
             try
             {
-                var steps = MaterialOrder.Build(idx, leves, i => held.GetValueOrDefault(i), l => npa.GetValueOrDefault(l.Id), rule);
+                var steps = MaterialOrder.Build(idx, leves, i => held.GetValueOrDefault(i), l => npa.GetValueOrDefault(l.Id), rule, first, firstOnly);
                 materialOrder = MaterialOrder.Flatten(steps);
                 MaterialSteps = steps;
+                ListedLeves = MaterialOrder.Flatten(steps.Where(s => s.Listed));
             }
             catch (Exception e)
             {
@@ -664,7 +695,7 @@ public sealed class Plugin : IDalamudPlugin
                         && snap.CanTake(l) && (State.Journal.Contains(l.Id) || !Config.Skipped.ContainsKey(l.Id))
                         // Filter "craft it" here too, so the cap counts only leves that make the list.
                         && (!Config.CraftOnlyCraftIt || Plan[l.Id]?.CraftIt == true));
-        return CraftPlanner.PickLeves(candidates, State.Journal, CraftLeveCap, Plan, TradeOrder, ReadyNow(snap));
+        return CraftPlanner.PickLeves(candidates, State.Journal, CraftLeveCap, Plan, TradeOrder, ReadyNow(snap), ListedLeves);
     }
 
     private List<TurnIn> ReadyNow(PlayerSnapshot snap) =>
