@@ -294,6 +294,8 @@ After a rebuild, disable and re-enable the plugin (or turn on auto-reload in the
 
 ## Releasing
 
+First add a `## <version>` section to [CHANGELOG.md](CHANGELOG.md) saying what changed for players. They see it in Dalamud's plugin installer, and a release without one fails.
+
 Push a version tag such as `v0.1.0.0`. The Release workflow builds the plugin with that version, attaches `latest.zip` to a GitHub release, and updates `repo.json` on `main`.
 
 ## Checking outside the game
