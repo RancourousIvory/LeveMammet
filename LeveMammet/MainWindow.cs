@@ -809,8 +809,13 @@ public sealed class MainWindow : ThemedWindow
         return useFirstRows = plugin.Config.UseFirstItems.Select(i =>
         {
             var users = (idx.Users.GetValueOrDefault(i) ?? new()).Where(u => !u.Leve.Large).ToList();
-            return new UseFirstRow(i, plugin.Recipes.Name(i), Fmt.N(plugin.Holdings.Get(i).Total), users.Count == 0 ? "" : Fmt.N(users.Sum(u => u.Amount)),
-                users.Count == 0 ? "none left" : $"{users.Count}, {users.Count(u => snap.CanTake(u.Leve))} you can take now");
+            var held = plugin.Holdings.Get(i).Total;
+            var ahead = plugin.ListedLeves.Count(l => idx.ByLeve.GetValueOrDefault(l.Id)?.ContainsKey(i) == true);
+            var why = held == 0 ? "none in stock, so it moves nothing up" : ahead > 0 ? $"{ahead} go first"
+                : !users.Any(u => snap.CanTake(u.Leve)) ? "none you can take yet" : "none go first (too few in stock, or not counted yet)";
+            // A leve can go first for another listed item, so an item you hold none of never claims it.
+            return new UseFirstRow(i, plugin.Recipes.Name(i), Fmt.N(held), users.Count == 0 ? "" : Fmt.N(users.Sum(u => u.Amount)),
+                users.Count == 0 ? "none left" : $"{users.Count}: {why}");
         }).ToList();
     }
 
@@ -825,7 +830,8 @@ public sealed class MainWindow : ThemedWindow
     {
         var c = plugin.Config;
         ImGui.TextWrapped("Leves that need one of these items, anywhere in their recipe, go ahead of the other new leves in today's leves " +
-                          "(whatever the phase) and the capped crafting lists. Leves in your journal or ready to hand in still come first.");
+                          "(whatever the phase) and the capped crafting lists, as far as what you hold goes (bags, saddlebag and retainers). " +
+                          "An item you have none of moves nothing up. Leves in your journal or ready to hand in still come first.");
         if (ImGui.Checkbox("Do leves that use these items first", ref c.UseFirstOn))
             UseFirstEdited();
 

@@ -49,7 +49,7 @@ static class UseFirstCheck
         var normal = trade.Where(l => !l.Large && !done.Contains(l.Id)).ToList();
         // Read off each leve's own recipe tree, not the item → leves table the order works from.
         var should = normal.Where(l => MaterialIndex.Expand(recipes, l, 1, _ => 100).Keys.Any(first.Contains)).Select(l => l.Id).ToHashSet();
-        Func<uint, int> held = i => (int)(i % 5);
+        Func<uint, int> held = i => first.Contains(i) ? 100000 : (int)(i % 5);
         Func<LeveInfo, int?> npa = l => plan[l.Id]?.NetPerAllowance;
         var none = new HashSet<uint>();
         foreach (var rule in new[] { RetireRule.HeldFewestLeves, RetireRule.HeldLowestLevel })
@@ -65,6 +65,30 @@ static class UseFirstCheck
             Expect(steps[0].Leves.Count == idx.Users[steps[0].Material].Count(u => !u.Leve.Large), $"first step does all {steps[0].Leves.Count} leves for {recipes.Name(steps[0].Material)}");
             Expect(MaterialOrder.Flatten(MaterialOrder.Build(idx, normal, held, npa, rule, first, firstOnly: true)).SequenceEqual(listed), "the level order gets the same ones");
             Expect(MaterialOrder.Flatten(MaterialOrder.Build(idx, normal, held, npa, rule, none)).SequenceEqual(before), "an empty list changes nothing");
+
+            // Stock: nothing held moves nothing, and a little only moves the leves it covers.
+            List<LeveInfo> Front(Func<uint, int> stock, Func<LeveInfo, bool>? can = null) => MaterialOrder.Flatten(
+                MaterialOrder.Build(idx, normal, i => first.Contains(i) ? stock(i) : held(i), npa, rule, first, false, can).Where(s => s.Listed));
+            Expect(Front(_ => 0).Count == 0, "with none in stock no leve moves up");
+            var gone = items.First(i => idx.Users.GetValueOrDefault(i)?.Any(u => !u.Leve.Large) == true);
+            var rest = Front(i => i == gone ? 0 : 100000);
+            Expect(rest.All(l => idx.ByLeve[l.Id].Keys.Any(i => i != gone && first.Contains(i))) && rest.Count == should.Count(id => idx.ByLeve[id].Keys.Any(i => i != gone && first.Contains(i))),
+                $"with no {recipes.Name(gone)}, only leves for the other items move up ({rest.Count})");
+            foreach (var n in new[] { 1, 7, 40 })
+            {
+                var some = Front(_ => n);
+                var over = 0;
+                var stock = items.ToDictionary(i => i, _ => n);
+                foreach (var l in some)
+                {
+                    if (!idx.ByLeve[l.Id].Any(kv => stock.TryGetValue(kv.Key, out var s) && s >= kv.Value)) over++;
+                    foreach (var (i, a) in idx.ByLeve[l.Id])
+                        if (stock.ContainsKey(i)) stock[i] = Math.Max(0, stock[i] - a);
+                }
+                var missed = normal.Count(l => !some.Contains(l) && idx.ByLeve[l.Id].Any(kv => stock.TryGetValue(kv.Key, out var s) && s >= kv.Value));
+                Expect(over == 0 && missed == 0, $"{n} of each: {some.Count} leves move up, {over} without stock for them, {missed} the rest would still cover");
+            }
+            Expect(Front(_ => 100000, l => l.Level <= 50).All(l => l.Level <= 50), "a leve you can't take yet doesn't use up stock");
 
             foreach (var level in new[] { 30, 100 })
             {

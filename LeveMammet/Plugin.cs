@@ -129,7 +129,8 @@ public sealed class Plugin : IDalamudPlugin
 
     private List<LeveInfo> materialOrder = new();
 
-    /// <summary>Unfinished leves that use an item on the "use first" list, in the order to do them (empty with no list).</summary>
+    /// <summary>Leves you can take that use an item on the "use first" list, as far as what you hold of it goes, in the
+    /// order to do them (empty with no list).</summary>
     public List<LeveInfo> ListedLeves { get; private set; } = new();
 
     private bool UseFirstActive => Config.UseFirstOn && Config.UseFirstItems.Count > 0;
@@ -150,9 +151,9 @@ public sealed class Plugin : IDalamudPlugin
         return idx.Users.Keys.Concat(idx.DoneUsers.Keys).Distinct().ToDictionary(i => i, Recipes.Name);
     }
 
-    /// <summary>The listed items a leve uses, by name, or "" (also while the list is off).</summary>
-    public string ListedItemsFor(uint leve) => UseFirstActive && Materials?.ByLeve.GetValueOrDefault(leve) is { } uses
-        ? string.Join(", ", Config.UseFirstItems.Where(uses.ContainsKey).Select(Recipes.Name)) : "";
+    /// <summary>The listed items you hold that a leve uses, by name, or "" when the list didn't move it up.</summary>
+    public string ListedItemsFor(uint leve) => ListedLeves.Any(l => l.Id == leve) && Materials?.ByLeve.GetValueOrDefault(leve) is { } uses
+        ? string.Join(", ", Config.UseFirstItems.Where(i => uses.ContainsKey(i) && Holdings.Get(i).Total > 0).Select(Recipes.Name)) : "";
     private bool materialsDirty = true;
     private string materialsKey = "";
     private int orderBuiltFor = -1;
@@ -539,12 +540,14 @@ public sealed class Plugin : IDalamudPlugin
         var npa = leves.ToDictionary(l => l.Id, l => Plan[l.Id]?.NetPerAllowance);
         var rule = Config.TradecraftOrder == 2 ? RetireRule.HeldFewestLeves : RetireRule.HeldLowestLevel;
         var first = UseFirstActive ? Config.UseFirstItems.ToHashSet() : null;
+        var canTake = leves.Where(snap.CanTake).Select(l => l.Id).ToHashSet();
         var firstOnly = Config.TradecraftOrder == 0; // the level order takes over after the listed items
         orderTask = System.Threading.Tasks.Task.Run(() =>
         {
             try
             {
-                var steps = MaterialOrder.Build(idx, leves, i => held.GetValueOrDefault(i), l => npa.GetValueOrDefault(l.Id), rule, first, firstOnly);
+                var steps = MaterialOrder.Build(idx, leves, i => held.GetValueOrDefault(i), l => npa.GetValueOrDefault(l.Id), rule, first, firstOnly,
+                    l => canTake.Contains(l.Id));
                 materialOrder = MaterialOrder.Flatten(steps);
                 MaterialSteps = steps;
                 ListedLeves = MaterialOrder.Flatten(steps.Where(s => s.Listed));
