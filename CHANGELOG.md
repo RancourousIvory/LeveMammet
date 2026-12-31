@@ -2,6 +2,12 @@
 
 What changed in each version, newest first.
 
+## 0.1.0.11
+
+- Settings now lists every data center. Primal, Crystal, Dynamis, Gaia, Mana, Meteor and Light were missing.
+- "Home world" now lists only the chosen data center's own worlds. Before, it listed the whole region's.
+- If you picked Aether, Chaos or Elemental because yours was missing, choose your data center in Settings. Your prices then come from the right one.
+
 ## 0.1.0.10
 
 - New widget button, "Make Artisan list": makes a crafting list in Artisan for today's tradecraft leves, prerequisites included. There is nothing to copy or import. It needs an up-to-date Artisan.

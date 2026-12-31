@@ -45,6 +45,7 @@ if (args.Contains("--fetch-test"))
     Console.WriteLine($"requests {api.Requests}, 429s {api.Http429}, errors {api.Errors.Count}");
     return;
 }
+if (args.Contains("--worlds")) { Environment.ExitCode = WorldsCheck.Run(new GameData(sqpack)); return; }
 if (args.Contains("--quests")) { QuestProbe.Run(new GameData(sqpack)); return; }
 if (args.Contains("--npc")) { Probe2.Run(new GameData(sqpack), args.SkipWhile(a => a != "--npc").Skip(1).ToArray()); return; }
 if (args.Contains("--probe")) { Probe.Run(new GameData(sqpack), args.SkipWhile(a => a != "--probe").Skip(1).Select(uint.Parse).ToArray()); return; }

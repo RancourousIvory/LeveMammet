@@ -27,6 +27,7 @@
     <Compile Include="..\..\LeveMammet\Materials.cs" />
     <Compile Include="..\..\LeveMammet\PriceAge.cs" />
     <Compile Include="..\..\LeveMammet\Vendors.cs" />
+    <Compile Include="..\..\LeveMammet\Worlds.cs" />
     <Reference Include="Dalamud"><HintPath>$(DalamudLibPath)Dalamud.dll</HintPath></Reference>
     <Reference Include="Lumina"><HintPath>$(DalamudLibPath)Lumina.dll</HintPath></Reference>
     <Reference Include="Lumina.Excel"><HintPath>$(DalamudLibPath)Lumina.Excel.dll</HintPath></Reference>
