@@ -71,6 +71,11 @@ if (args.Contains("--craftlist"))
     Environment.ExitCode = AllaganCraftsCheck.Run(data, new RecipeData(new LuminaSheets(new GameData(sqpack))), scored);
     return;
 }
+if (args.Contains("--artisanlist"))
+{
+    Environment.ExitCode = ArtisanListsCheck.Run(data, new RecipeData(new LuminaSheets(new GameData(sqpack))), scored);
+    return;
+}
 if (args.Contains("--usefirst"))
 {
     using var made = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(planData, "game_done.json")));

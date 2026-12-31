@@ -2,6 +2,10 @@
 
 What changed in each version, newest first.
 
+## 0.1.0.10
+
+- New widget button, "Make Artisan list": makes a crafting list in Artisan for today's tradecraft leves, prerequisites included. There is nothing to copy or import. It needs an up-to-date Artisan.
+
 ## 0.1.0.9
 
 - The widget can be resized: drag an edge or corner. It keeps the size you choose.

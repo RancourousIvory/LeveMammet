@@ -79,6 +79,19 @@ public sealed class Plugin : IDalamudPlugin
             Log.Warning($"Leve Mammet: craft list: {result.Message}");
         return result;
     }
+
+    private readonly ArtisanLists artisanLists = new(new ArtisanIpc());
+
+    /// <summary>Makes an Artisan list of today's tradecraft turn-ins and the prerequisites the plan crafts (widget).</summary>
+    public ArtisanLists.Result SendTodayToArtisan()
+    {
+        var result = artisanLists.Send(BuildArtisanPlan(0, Config.CraftClass, intermediates: true),
+            $"Leve Mammet: today {DateTime.Now:MMM d} + prerequisites", skipIfEnough: !Config.CraftSubtractCarried);
+        if (!result.Ok)
+            Log.Warning($"Leve Mammet: Artisan list: {result.Message}");
+        return result;
+    }
+
     private HashSet<uint>? submarineMaterials;
 
     /// <summary>Items that go into submersible parts, all the way down: never on the retired list.</summary>

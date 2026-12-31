@@ -7,7 +7,7 @@ A Dalamud plugin (API 15) that runs a leve achievement plan in game: leve allowa
 
 **Self-contained.** The plugin prices every leve itself: market prices from Universalis, NPC vendor prices and rewards from the game files, and who gives each leve from a table it ships with.
 
-Everything in game is read-only: it reads QuestManager, PlayerState and inventories, and never sends anything to the game server. Its only network use is Universalis's public market API. **Allagan Tools craft list** adds a list to Allagan Tools through its own plugin calls, only when you click it. One optional feature, [off by default](#allagan-tools-retired-leve-materials), edits another plugin's config file.
+Everything in game is read-only: it reads QuestManager, PlayerState and inventories, and never sends anything to the game server. Its only network use is Universalis's public market API. **Allagan Tools craft list** and the widget's **Make Artisan list** each add a list to that plugin through its own plugin calls, only when you click them. One optional feature, [off by default](#allagan-tools-retired-leve-materials), edits another plugin's config file.
 
 ## What's in this version
 
@@ -18,6 +18,7 @@ Everything in game is read-only: it reads QuestManager, PlayerState and inventor
 - The current phase with a progress bar, e.g. `Phase 3 · Culinarian 41/125`, plus allowances left in the phase and how many leves you can take right now.
 - Hover the phase line for its achievements and a hint; click it to open Leve Mammet. **×** hides the widget until the next allowances arrive.
 - **Today's leves** (see below), grouped by levemete, with a flag button per levemete and a buy list. Both can be turned off in Settings.
+- **Make Artisan list** makes a crafting list in Artisan of today's tradecraft turn-ins and their prerequisites, deepest first, with nothing to copy or import. Clicking again with nothing changed doesn't make a copy; if the plan has changed, you get another list with a number after the name. It needs a version of Artisan that lets other plugins add lists (5.0.5.0 does).
 - `✓ 3 finished since the last allowances` once you start turning leves in.
 - Hides in duties, combat and cutscenes (each configurable). Drag it where you want it, drag an edge or corner to resize it, then tick **Lock position and size**. Long lines wrap to the width you choose, and it scrolls when it is too short for everything.
 - Server info bar: `Leves 14 · P3 41/125`. Click it to open Leve Mammet.
@@ -320,6 +321,7 @@ dotnet run -c Release --project tests/LeveHarness
 | `--vendors` | Vendor NPCs found for vendor-sold items |
 | `--materials` | Where-used index, brute force, Teamcraft comparison, inventory snapshot. Set `LEVE_CHARACTER` (`Name@World`, also in your `game_done.json`), `TEAMCRAFT_DATA` and `LEVE_SNAPSHOTS` first |
 | `--allagan` | The Allagan Tools list, written into a copy of your own Allagan Tools config |
+| `--artisanlist` | Today's crafts sent to a stand-in for Artisan's lists: order, repeat clicks, changed plans, and Artisan missing |
 | `--craftlist` | Today's items sent to a stand-in for Allagan Tools' craft lists: amounts, repeat clicks, partly crafted lists, and Allagan Tools missing |
 | `--update-givers` | Rewrites `givers.json` from FFXIVCollect |
 

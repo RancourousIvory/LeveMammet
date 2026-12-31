@@ -177,7 +177,28 @@ public sealed class Widget : ThemedWindow
         if (plugin.Config.WidgetShowBatch && plugin.Batch is { } batch)
         {
             ImGui.Separator();
+            if (batch.Rows.Any(r => r.Leve.Kind == LeveKind.Trade))
+                DrawArtisanButton();
             batchView.Draw(batch);
         }
+    }
+
+    private ArtisanLists.Result? artisanResult;
+    private DateTime artisanUntil;
+
+    /// <summary>Above the leves, so it stays in view when the widget is short. The result shows for a while under it.</summary>
+    private void DrawArtisanButton()
+    {
+        if (ImGui.Button("Make Artisan list"))
+        {
+            artisanResult = plugin.SendTodayToArtisan();
+            artisanUntil = DateTime.UtcNow.AddSeconds(20);
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Makes a crafting list in Artisan for today's tradecraft leves, prerequisites first.\n" +
+                             "Nothing to copy or import. Ingredients cheaper to buy are left out: they're on the buy list.\n" +
+                             "The next time you open Artisan's lists, it may ask whether to keep the list's settings.");
+        if (artisanResult is { } r && DateTime.UtcNow < artisanUntil)
+            ImGui.TextColored(r.Ok ? Green : Amber, r.Message);
     }
 }
