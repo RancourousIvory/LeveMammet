@@ -13,7 +13,7 @@ namespace LeveMammet;
 
 /// <summary>
 /// Adds a line to the item tooltip of anything in a tradecraft leve's recipe tree: which unfinished leves still use
-/// it and how many, or that none do any more. Works like Faded Copy Check's tooltip: the string array and fields
+/// it and how many, or that none do any more. Works like Music Mammet's tooltip: the string array and fields
 /// ItemDetail uses move between game versions, so the first time a leve material is hovered every string array is
 /// searched for that item's name and description; the place found is remembered in the configuration.
 /// </summary>
@@ -70,7 +70,7 @@ public sealed unsafe class MaterialTooltip : IDisposable
             if (!(Read(strings, NameField)?.TextValue ?? "").Contains(name, StringComparison.Ordinal))
                 return;
             // Unreadable (Dalamud can't parse it): leave the game's text alone rather than replace it with ours, as
-            // Faded Copy Check does since its 2026-12-09 fix. An empty description is fine: many materials have none.
+            // Music Mammet does since its 2026-12-09 fix. An empty description is fine: many materials have none.
             if (Read(strings, DescriptionField) is not { } description)
                 return;
             if (description.TextValue.Contains(Marker, StringComparison.Ordinal))

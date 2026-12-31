@@ -85,6 +85,12 @@ if (args.Contains("--usefirst"))
         args.SkipWhile(a => a != "--usefirst").Skip(1).FirstOrDefault());
     return;
 }
+if (args.Contains("--rolls"))
+{
+    var gdo = new LuminaSheets(new GameData(sqpack));
+    Environment.ExitCode = RollStockCheck.Run(data, new RecipeData(gdo), new VendorIndex(gdo).Prices(), planData);
+    return;
+}
 if (args.Contains("--repeats"))
 {
     using var made = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(planData, "game_done.json")));

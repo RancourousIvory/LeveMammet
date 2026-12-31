@@ -57,7 +57,7 @@ public sealed class Plugin : IDalamudPlugin
 
     /// <summary>What a scoring depends on besides the prices; leves are scored again when this changes.</summary>
     private readonly record struct ScoreKey(string DataCenter, string HomeWorld, bool Valid, int HubsDone, long HubSum,
-        int CrafterLevels, int HoldingsVersion, bool Counted, RepeatMode Repeat);
+        int CrafterLevels, int HoldingsVersion, bool Counted, RepeatMode Repeat, int RollsVersion);
 
     private ScoreKey scoredFor;
     private bool refreshNow;
@@ -116,13 +116,94 @@ public sealed class Plugin : IDalamudPlugin
         return (all.Count(r => SubmarineMaterials.Contains(r.ItemId)), all.Count(r => FoodMaterials.Contains(r.ItemId)));
     }
 
+    private readonly MusicIpc music = new();
+    private int rollsVersion;
+    private int rollsBuiltFor = -1;
+    private bool rollsPending;
+    private HashSet<uint> rollItems = new();
+
+    /// <summary>What the rolls you hold copies for take: leves leave it alone (Music Mammet; none without it).</summary>
+    public RollStock Rolls { get; private set; } = RollStock.None;
+
+    /// <summary>What every roll you haven't learned takes: never called "no longer used".</summary>
+    public RollStock EveryRoll { get; private set; } = RollStock.None;
+
+    /// <summary>Music Mammet is there and has counted your faded copies.</summary>
+    public bool MusicKnown => music.Known;
+
+    public bool RollsNeed(uint item) => EveryRoll.Needed.ContainsKey(item) || Rolls.Needed.ContainsKey(item);
+
+    /// <summary>Follows the roll needs setting right away.</summary>
+    public void RollNeedsChanged()
+    {
+        rollsPending = true;
+        lastRead = DateTime.MinValue;
+    }
+
+    /// <summary>Works out what to set aside again when Music Mammet's answer, what you hold or the setting changes.</summary>
+    private void UpdateRolls(DateTime now)
+    {
+        if (music.Poll(now))
+        {
+            rollsPending = true;
+            var tops = music.EveryRoll.Keys.Concat(music.HeldCopies.Keys).ToHashSet();
+            var items = CraftCoster.TreeItems(Recipes, tops);
+            items.UnionWith(tops);
+            if (!items.SetEquals(rollItems))
+            {
+                rollItems = items;
+                WatchItems();
+            }
+        }
+        if (!rollsPending && rollsBuiltFor == Holdings.Version)
+            return;
+        var on = Config.CountRollNeeds && music.Known;
+        // Until the inks are counted they'd all look missing, and their materials would be set aside for nothing.
+        if (on && (vendorPrices == null || Holdings.Pass == 0 || !Holdings.Counted(rollItems)))
+            return;
+        rollsPending = false;
+        rollsBuiltFor = Holdings.Version;
+        var held = on ? Holdings.Totals() : new Dictionary<uint, int>();
+        RollStock Build(IReadOnlyDictionary<uint, int> wanted) => !on ? RollStock.None
+            : RollStock.Build(Recipes, wanted, i => held.GetValueOrDefault(i), vendorPrices!.ContainsKey, c => State.ClassLevels.GetValueOrDefault(c));
+        var rolls = Build(music.HeldCopies);
+        EveryRoll = Build(music.EveryRoll);
+        if (rolls.SameAs(Rolls))
+            return;
+        Rolls = rolls;
+        rollsVersion++;
+        orderBuiltFor = -1;
+    }
+
+    /// <summary>What you hold of every watched item, less what your orchestrion rolls take.</summary>
+    private Dictionary<uint, int> FreeTotals()
+    {
+        var all = Holdings.Totals();
+        foreach (var item in Rolls.SetAside.Keys)
+            if (all.TryGetValue(item, out var n))
+                all[item] = Rolls.Free(item, n);
+        return all;
+    }
+
+    /// <summary>You, with your bags less what your orchestrion rolls take.</summary>
+    private PlayerSnapshot LeveSnapshot() => WithoutRolls(State.Snapshot(Data));
+
+    private PlayerSnapshot WithoutRolls(PlayerSnapshot snap) =>
+        Rolls.SetAside.Count == 0 ? snap : snap.WithItems(Rolls.FreeHere(snap.ItemCount, i => Holdings.Get(i).Total));
+
+    private void WatchItems()
+    {
+        if (Materials is { } idx)
+            Holdings.Watch(idx.Users.Keys.Concat(idx.DoneUsers.Keys).Concat(IngredientItems).Concat(rollItems));
+    }
+
     /// <summary>Held leve materials no unfinished leve needs and no submersible part uses (empty until holdings are counted).</summary>
     public List<RetiredItem> RetiredForAllagan()
     {
         if (Materials is not { } idx || Holdings.Pass == 0)
             return new();
         var held = Holdings.Totals();
-        return AllaganFilter.Retired(idx, i => held.GetValueOrDefault(i), KeepItems, Recipes.Name);
+        return AllaganFilter.Retired(idx, i => held.GetValueOrDefault(i), KeepItems, Recipes.Name).Where(r => !RollsNeed(r.ItemId)).ToList();
     }
 
     /// <summary>Writes the retired list into Allagan Tools (Today and Materials tabs, /leve allagan).</summary>
@@ -255,6 +336,7 @@ public sealed class Plugin : IDalamudPlugin
             State.Reset();
             Batch = null;
             BatchSteps = new();
+            ResetRolls();
             return;
         }
         cleared = false;
@@ -264,6 +346,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             holdingsFor = me;
             Holdings.Reset();
+            ResetRolls();
             MaterialSteps = new();
             materialOrder = new();
             ListedLeves = new();
@@ -284,11 +367,13 @@ public sealed class Plugin : IDalamudPlugin
         {
             State.Read(Data, now);
             timer.Mark("read");
+            UpdateRolls(now);
+            timer.Mark("rolls");
             Rescore(now);
             timer.Mark("rescore");
             if (State.Valid)
             {
-                var snap = State.Snapshot(Data);
+                var snap = LeveSnapshot();
                 if (State.Version != phasesFor)
                 {
                     Phases = LeveMammet.Phases.Compute(Data, snap);
@@ -319,6 +404,14 @@ public sealed class Plugin : IDalamudPlugin
         refreshNow = false;
         UpdateDtr(now);
         ReportSlow(now);
+    }
+
+    private void ResetRolls()
+    {
+        music.Reset();
+        Rolls = EveryRoll = RollStock.None;
+        rollsVersion++;
+        rollsPending = true;
     }
 
     /// <summary>Logged out, and the last character's state is already cleared.</summary>
@@ -477,7 +570,7 @@ public sealed class Plugin : IDalamudPlugin
             crafterLevels = hash.ToHashCode();
         }
         var key = new ScoreKey(Config.DataCenter, Config.HomeWorld, State.Valid, State.Valid ? State.HubsDone.Count : 0, hubs,
-            crafterLevels, Holdings.Version, Holdings.Pass > 0, Config.RepeatTurnIns);
+            crafterLevels, Holdings.Version, Holdings.Pass > 0, Config.RepeatTurnIns, rollsVersion);
         if (!Prices.Changed && key == scoredFor && Plan.Doc != null)
             return;
         Prices.Changed = false;
@@ -485,7 +578,7 @@ public sealed class Plugin : IDalamudPlugin
         var locked = State.Valid ? Data.Leves.Where(l => !State.IsUnlocked(l)).Select(l => l.Id).ToHashSet() : null;
         // Crafting is priced with your crafter levels and what you hold (refreshed about once a minute).
         var levels = State.Valid ? LeveData.Crafters.ToDictionary(c => c, c => State.ClassLevels.GetValueOrDefault(c)) : null;
-        var held = Holdings.Pass > 0 ? Holdings.Totals() : new Dictionary<uint, int>();
+        var held = Holdings.Pass > 0 ? FreeTotals() : new Dictionary<uint, int>();
         var recipes = Recipes;
         var vendors = vendorPrices;
         var (dc, home) = (Config.DataCenter, Config.HomeWorld);
@@ -533,7 +626,7 @@ public sealed class Plugin : IDalamudPlugin
             Materials = MaterialIndex.Build(Recipes,
                 Data.Leves.Where(l => l.Kind == LeveKind.Trade && (Config.CountLargeLeves || !l.Large)),
                 l => !snap.IsDone(l.Id), repeats.Wanted, snap.ClassLevel);
-            Holdings.Watch(Materials.Users.Keys.Concat(Materials.DoneUsers.Keys).Concat(IngredientItems));
+            WatchItems();
             materialsDirty = false;
             materialsKey = key;
             orderBuiltFor = -1;
@@ -548,7 +641,7 @@ public sealed class Plugin : IDalamudPlugin
             return;
         orderBuiltFor = stamp;
         var idx = Materials;
-        var held = Holdings.Totals();
+        var held = FreeTotals();
         var leves = Data.Leves.Where(l => l.Kind == LeveKind.Trade && !l.Large && !snap.IsDone(l.Id)).ToList();
         var npa = leves.ToDictionary(l => l.Id, l => Plan[l.Id]?.NetPerAllowance);
         var rule = Config.TradecraftOrder == 2 ? RetireRule.HeldFewestLeves : RetireRule.HeldLowestLevel;
@@ -600,17 +693,21 @@ public sealed class Plugin : IDalamudPlugin
         var where = Holdings.Source == "Allagan Tools"
             ? $"bags {h.Bags}, saddlebag {h.Saddlebag}, retainers {h.Retainers}"
             : $"bags {h.Bags}, saddlebag {h.Saddlebag}; retainers not counted without Allagan Tools";
+        var rolls = "";
+        if (EveryRoll.Needed.TryGetValue(item, out var forRolls))
+            rolls = $"\nYour unlearned orchestrion rolls take {forRolls}" +
+                    (Rolls.SetAside.TryGetValue(item, out var kept) ? $"; {kept} of yours set aside for the copies you hold." : ".");
         if (idx.Users.TryGetValue(item, out var users))
         {
             var shown = string.Join(", ", users.Take(3).Select(u => $"{LeveData.Abbr(u.Leve.ClassJobId)} Lv {u.Leve.Level}"));
             return $"{MaterialTooltip.Marker} still needed by {users.Count} leve{(users.Count == 1 ? "" : "s")} you haven't done " +
                    $"({shown}{(users.Count > 3 ? " …" : "")}), {users.Sum(u => u.Amount)} in all if crafted from scratch.\n" +
-                   $"You hold {h.Total} ({where}).";
+                   $"You hold {h.Total} ({where}).{rolls}";
         }
         return $"{MaterialTooltip.Marker} no leve you haven't done uses this any more " +
                $"({idx.DoneUsers.GetValueOrDefault(item)} finished leve{(idx.DoneUsers.GetValueOrDefault(item) == 1 ? "" : "s")} did" +
                $"{(Config.CountLargeLeves ? "" : "; (L) leves not counted")}).\n" +
-               $"You hold {h.Total} ({where}). Other recipes may still use it.";
+               $"You hold {h.Total} ({where}). Other recipes may still use it.{rolls}";
     }
 
     private static readonly HashSet<uint> NoneSkipped = new();
@@ -705,7 +802,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         if (scope == 0)
             return Batch?.Rows.Select(r => (r.Leve, r.Times)).ToList() ?? new();
-        var snap = State.Snapshot(Data);
+        var snap = LeveSnapshot();
         var candidates = Data.Leves
             .Where(l => l.Kind == LeveKind.Trade && !l.Large && (scope == 2 || l.ClassJobId == classJob)
                         && snap.CanTake(l) && (State.Journal.Contains(l.Id) || !Config.Skipped.ContainsKey(l.Id))
@@ -750,12 +847,18 @@ public sealed class Plugin : IDalamudPlugin
         RememberRetainers();
         var away = Holdings.Away(TurnInItems.Contains, Config.RetainerNames);
         var snap = away == null ? bags : bags.WithItems((i, hq) => bags.ItemCount(i, hq) + away.Count(i, hq));
+        snap = WithoutRolls(snap);
         var ready = ReadyNow(snap);
         var (planned, fetch) = TurnIns.Fetches(TurnIns.Fit(ready, State.Allowances), bags.ItemCount, away ?? AwayStock.None);
         // The saddlebag is counted once Allagan Tools answers, so only the Armoury Chest is left to mention.
         Func<uint, string> elsewhere = away == null ? State.Elsewhere : i => State.Elsewhere(i) == "Armoury Chest" ? "Armoury Chest" : "";
-        return (Batcher.FromBag(Plan, ready, planned),
-            TurnIns.NotPlanned(Data, snap, ready, planned, Config.Skipped.Keys.ToHashSet(), elsewhere), fetch, away != null);
+        var leftOut = TurnIns.NotPlanned(Data, snap, ready, planned, Config.Skipped.Keys.ToHashSet(), elsewhere);
+        foreach (var (item, n) in Rolls.SetAside.Where(kv => TurnInItems.Contains(kv.Key)))
+        {
+            leftOut.RemoveAll(x => x.ItemId == item);
+            leftOut.Add(new LeftOut(item, Recipes.Name(item), $"{n} set aside for orchestrion rolls"));
+        }
+        return (Batcher.FromBag(Plan, ready, planned), leftOut, fetch, away != null);
     }
 
     private HashSet<uint>? turnInItems;
@@ -784,7 +887,7 @@ public sealed class Plugin : IDalamudPlugin
 
     public CraftPlan BuildCraftPlan(int scope, uint classJob)
     {
-        var snap = State.Snapshot(Data);
+        var snap = LeveSnapshot();
         var needs = CraftPlanner.NeedsFor(CraftLeves(scope, classJob), Plan, Config.CraftHqWithoutPlan, Config.CraftOnlyCraftIt,
             Config.CraftSubtractCarried ? CoveredLeves(scope, snap) : null, Repeats(snap), scope == 0 ? TodayRows() : null);
         Func<uint, bool, int> have = Config.CraftSubtractCarried ? snap.ItemCount : (_, _) => 0;
@@ -795,7 +898,7 @@ public sealed class Plugin : IDalamudPlugin
     /// <param name="intermediates">Also craft the ingredients that have recipes; null = the Crafting tab's setting.</param>
     public ArtisanPlan BuildArtisanPlan(int scope, uint classJob, bool? intermediates = null)
     {
-        var snap = State.Snapshot(Data);
+        var snap = LeveSnapshot();
         var needs = CraftPlanner.NeedsFor(CraftLeves(scope, classJob), Plan, Config.CraftHqWithoutPlan, Config.CraftOnlyCraftIt,
             Config.CraftSubtractCarried ? CoveredLeves(scope, snap) : null, Repeats(snap), scope == 0 ? TodayRows() : null);
         Func<uint, bool, int> have = Config.CraftSubtractCarried ? snap.ItemCount : (_, _) => 0;

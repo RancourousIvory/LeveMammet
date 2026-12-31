@@ -390,7 +390,7 @@ public sealed class BatchView(Plugin plugin, bool detailed, bool bagOnly = false
                     text += $"\nCrafting it: ≈ {Fmt.N(ccu)} each in ingredients (buying is cheaper)";
                 else if (p.CraftIt && !p.Crafted)
                     text += "\nCraft it: the market price is far above the reward.";
-                text += $"\nYou carry {r.Have}";
+                text += $"\nYou carry {r.Have}" + (plugin.Rolls.SetAside.TryGetValue(r.Leve.TurnInItem, out var kept) ? $" ({kept} more set aside for orchestrion rolls)" : "");
             }
             if (p.Gross is { } g && p.Net is { } n)
                 text += $"\nPayroll gil {Fmt.N(g)}, net {Fmt.N(n)}" + (r.Times > 1 ? " per allowance" : "");

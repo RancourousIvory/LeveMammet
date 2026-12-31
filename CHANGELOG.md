@@ -2,6 +2,13 @@
 
 What changed in each version, newest first.
 
+## 0.1.0.12
+
+- Leve Mammet now works with Music Mammet (0.6.0.0 or later). Inks and blank rolls for the orchestrion rolls your faded copies can make are set aside, and so are the materials to craft the ones you're missing.
+- Leves no longer use up what's set aside. Those inks don't count as ready to hand in, and the buy and crafting lists get their own.
+- Materials for any roll you haven't learned are no longer listed as "no longer used", and their tooltip says how many your rolls take.
+- You can turn this off on the Materials tab. Without Music Mammet nothing changes.
+
 ## 0.1.0.11
 
 - Settings now lists every data center. Primal, Crystal, Dynamis, Gaia, Mana, Meteor and Light were missing.

@@ -607,6 +607,7 @@ public sealed class MainWindow : ThemedWindow
                              "materials you hold that no unfinished leve needs (crystals, draughts and other medicine left out).\n" +
                              $"Kept off because submersibles use them (parts, repair materials, ceruleum tanks): {kept.Submarine}.\n" +
                              $"Kept off because Dawntrail's top foods use them: {kept.Food}.\n" +
+                             (plugin.EveryRoll.Needed.Count > 0 ? "Materials for orchestrion rolls you haven't learned are left out too.\n" : "") +
                              "Allagan Tools is unloaded for a moment while its config is written, then loaded again.\n\n" +
                              (plugin.Holdings.Pass == 0 ? "Still counting what you hold..." :
                               retiredPreview.Count == 0 ? "Nothing to list: every leve material you hold is still needed." :
@@ -727,8 +728,25 @@ public sealed class MainWindow : ThemedWindow
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("On: a material only an (L) leve still uses counts as still needed.\nOff: (L) leves are ignored, so more materials count as no longer used.");
         changed |= ImGui.Checkbox("Add a \"Leve material\" line to item tooltips", ref c.MaterialTooltip);
+        if (ImGui.Checkbox("Keep what your orchestrion rolls need (Music Mammet)", ref c.CountRollNeeds))
+        {
+            changed = true;
+            plugin.RollNeedsChanged();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("On: inks, blank rolls and the materials to craft them are set aside for the rolls your faded copies can make.\n" +
+                             "Leves don't count or use them, so the plan crafts or buys its own. Needs the Music Mammet plugin.");
         if (changed)
             c.Save();
+        if (c.CountRollNeeds)
+        {
+            var aside = plugin.Rolls.SetAside;
+            ImGui.TextColored(Widget.Grey, !plugin.MusicKnown ? "Music Mammet isn't installed, or is still counting your copies: nothing is set aside."
+                : aside.Count == 0 ? "Nothing you hold is needed for the rolls your copies can make."
+                : $"Set aside for orchestrion rolls: {aside.Values.Sum()} of {aside.Count} item{(aside.Count == 1 ? "" : "s")} (hover for the list).");
+            if (aside.Count > 0 && ImGui.IsItemHovered())
+                ImGui.SetTooltip(string.Join("\n", aside.Select(kv => $"{kv.Value}× {plugin.Recipes.Name(kv.Key)}").Order()));
+        }
         ImGui.Spacing();
         DrawAllaganButton();
         ImGui.Separator();
@@ -811,7 +829,8 @@ public sealed class MainWindow : ThemedWindow
             var users = (idx.Users.GetValueOrDefault(i) ?? new()).Where(u => !u.Leve.Large).ToList();
             var held = plugin.Holdings.Get(i).Total;
             var ahead = plugin.ListedLeves.Count(l => idx.ByLeve.GetValueOrDefault(l.Id)?.ContainsKey(i) == true);
-            var why = held == 0 ? "none in stock, so it moves nothing up" : ahead > 0 ? $"{ahead} go first"
+            var why = held == 0 ? "none in stock, so it moves nothing up"
+                : plugin.Rolls.SetAside.GetValueOrDefault(i) >= held ? "all of it is set aside for orchestrion rolls" : ahead > 0 ? $"{ahead} go first"
                 : !users.Any(u => snap.CanTake(u.Leve)) ? "none you can take yet" : "none go first (too few in stock, or not counted yet)";
             // A leve can go first for another listed item, so an item you hold none of never claims it.
             return new UseFirstRow(i, plugin.Recipes.Name(i), Fmt.N(held), users.Count == 0 ? "" : Fmt.N(users.Sum(u => u.Amount)),
@@ -930,7 +949,7 @@ public sealed class MainWindow : ThemedWindow
     private void RebuildMaterialSummary(MaterialIndex idx)
     {
         gilBuilt = DateTime.UtcNow;
-        var retired = idx.DoneUsers.Keys.Where(i => !idx.StillNeeded(i))
+        var retired = idx.DoneUsers.Keys.Where(i => !idx.StillNeeded(i) && !plugin.RollsNeed(i))
             .Select(i => (Name: plugin.Recipes.Name(i), Held: plugin.Holdings.Get(i).Total))
             .Where(x => x.Held > 0).OrderBy(x => x.Name).ToList();
         retiredHeldCount = retired.Count;

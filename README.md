@@ -125,7 +125,7 @@ The **Materials** tab orders tradecraft leves around the materials they share in
 
 **Where-used index.** For every unfinished tradecraft leve, Leve Mammet follows the turn-in item down the game's own recipe tree: the leve crafter's recipe for the turn-in, then each ingredient's recipe all the way down. Every item in that tree is a leve material: the turn-in item, intermediates (ingots, lumber, cloth) and raw materials. Crystals, shards and clusters are left out because every recipe uses them. Amounts are for the plan's turn-ins (1 + profitable repeats), crafted from scratch. Unfinished (L) leves count as still to do (a setting).
 
-**What you hold** comes from Allagan Tools over its IPC: bags, saddlebag and every retainer, the same calls Faded Copy Check uses. Without Allagan Tools only bags and the saddlebag are counted.
+**What you hold** comes from Allagan Tools over its IPC: bags, saddlebag and every retainer, the same calls Music Mammet uses. Without Allagan Tools only bags and the saddlebag are counted.
 
 **The order** (Tradecraft order in the Materials tab):
 
@@ -156,11 +156,22 @@ The tab also shows:
 - **Held, but no leve you haven't done uses them**: other recipes, custom deliveries or Grand Company turn-ins may still want them, so it never says they're safe to sell;
 - **Next to retire**: the next 25 steps, with what you hold and the leves (grey ones you can't take yet).
 
+### Inks and materials for orchestrion rolls
+
+With [Music Mammet](https://github.com/RancourousIvory/MusicMammet) (0.6.0.0 or later) installed, Leve Mammet asks it which inks and blank rolls your orchestrion rolls take. Several Alchemist leves turn in the same inks, and many leves use the same sands, bloods and logs.
+
+- **Set aside:** the inks and blank rolls for the rolls your faded copies can make now. For ones you're missing, the materials to craft them are set aside too, unless a vendor sells the ink. The Materials tab says how much is set aside; hover for the list.
+- What's set aside isn't counted for leves: not as ready to hand in, not as free materials, and not in the material order. So the buy list, craft costs and crafting lists include what the leves need on top.
+- Copies kept on retainers or in the saddlebag are set aside before those in your bags, and NQ before HQ.
+- **Not called unused:** materials for every roll you haven't learned stay off the "no leve uses them" and Allagan Tools lists, whether or not you have the faded copy. Their tooltip says how many your rolls take.
+
+Turn it off with **Keep what your orchestrion rolls need** on the Materials tab. Without Music Mammet nothing is set aside.
+
 **Tooltip.** Hover any item in a tradecraft leve's tree:
 - `Leve material: still needed by 3 leves you haven't done (CUL Lv 15, WVR Lv 20, ALC Lv 22), 12 in all if crafted from scratch. You hold 40 (bags 12, saddlebag 0, retainers 28).`
 - `Leve material: no leve you haven't done uses this any more (4 finished leves did). You hold 40 (…). Other recipes may still use it.`
 
-Like Faded Copy Check, it finds where the tooltip text lives the first time you hover a material, and remembers it.
+Like Music Mammet, it finds where the tooltip text lives the first time you hover a material, and remembers it.
 
 ## Teamcraft and Artisan lists
 
@@ -312,6 +323,7 @@ dotnet run -c Release --project tests/LeveHarness
 | `--repeats` | Both repeat turn-in settings on a made-up bag: turn-in counts, XP and gil against the raw sheets, and that crafting the list lets every leve be handed in in full. `--turnin` runs it on your own bag too |
 | `--turnin <file>` | What can be handed in from a saved bag, against the raw CraftLeve sheet. The bag file is your own and isn't in the repository: `{"items":[{"id":1603,"hq":true,"qty":3,"place":"bags"}],"undone":[148]}`, where `undone` takes leves off the made-up done set |
 | `--usefirst [file]` | The use-first list: pasted names, that leves using a listed item go first in each phase and crafting list only as far as the stock goes, behind the journal and ready leves. The optional file has your own item names, one per line |
+| `--rolls` | What orchestrion rolls set aside on made-up holdings: missing, held and vendor inks, an ink used in another ink, quality and place, an ink leve that's ready, and a crafted leve's materials |
 | `--parity` | Plugin scorer vs leve-plan's `update.py` on the same files (`fixtures/plan_update_py.json`): all 1,740 rows, 25 fields, and the gil list identical. Game vendor prices vs XIVAPI: identical |
 | `--prices` | Stale count shown = items fetched: 15/15 |
 | `--craft` | Buying vs crafting (held free) for every leve, the gil list before and after, Big Brush trees, the shared held pool |

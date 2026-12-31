@@ -49,7 +49,7 @@ public sealed class VendorIndex(ISheets sheets)
     /// <summary>
     /// <see cref="GilShopPrices"/> for the items some NPC actually sells: a gil shop no NPC opens (by the routes
     /// followed here) doesn't count, so the plan never says "buy from a vendor" for an item nobody sells
-    /// (Hi-Potion of Strength and 64 others on 2026-12-12). Faded Copy Check applies the same rule.
+    /// (Hi-Potion of Strength and 64 others on 2026-12-12). Music Mammet applies the same rule.
     /// </summary>
     public Dictionary<uint, int> Prices() =>
         GilShopPrices(sheets).Where(kv => Index.ContainsKey(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);

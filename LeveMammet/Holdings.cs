@@ -15,7 +15,7 @@ public sealed record Holding(int Bags, int Saddlebag, int Retainers)
 
 /// <summary>
 /// Item counts across bags, saddlebag and retainers, from Allagan Tools' IPC (it remembers every retainer's
-/// inventory), the same calls Faded Copy Check uses. Without Allagan Tools, only bags and the saddlebag (once
+/// inventory), the same calls Music Mammet uses. Without Allagan Tools, only bags and the saddlebag (once
 /// opened this session) are counted. Counts for the items <see cref="Watch"/> is given are refreshed a few per
 /// frame, every minute; <see cref="Get"/> refreshes a single item on the spot when it's stale (tooltips).
 /// </summary>
@@ -67,13 +67,19 @@ public sealed unsafe class Holdings
     {
         var next = items.Distinct().ToArray();
         if (!next.AsSpan().SequenceEqual(watched))
+        {
             changedThisPass = true;
+            passStarted = DateTime.MinValue; // count new items now, not at the next minute
+        }
         watched = next;
     }
 
     /// <summary>Counts held of the watched items, as of the latest pass.</summary>
     public Dictionary<uint, int> Totals() =>
         watched.ToDictionary(i => i, i => counts.TryGetValue(i, out var c) ? c.Holding.Total : 0);
+
+    /// <summary>Whether every one of these has been counted.</summary>
+    public bool Counted(IEnumerable<uint> items) => items.All(counts.ContainsKey);
 
     public Holding Get(uint item)
     {

@@ -86,6 +86,9 @@ public class Configuration : IPluginConfiguration
     /// <summary>Count unfinished (L) leves as still to do, so materials only they use aren't called "no longer used".</summary>
     public bool CountLargeLeves = true;
 
+    /// <summary>Keep the inks, blank rolls and materials your orchestrion rolls take (from Music Mammet) out of leves.</summary>
+    public bool CountRollNeeds = true;
+
     /// <summary>Add a "Leve material:" line to item tooltips.</summary>
     public bool MaterialTooltip = true;
 
