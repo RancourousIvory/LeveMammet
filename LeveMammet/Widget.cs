@@ -3,7 +3,6 @@ using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Conditions;
-using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using RancourousIvory.Theme;
 
@@ -11,7 +10,8 @@ namespace LeveMammet;
 
 /// <summary>
 /// Small borderless widget: allowances, time to the next +3, cap warning, and the current plan phase.
-/// Left-click opens Leve Mammet; × hides it until the next allowance tick.
+/// Left-click opens Leve Mammet; × hides it until the next allowance tick. Drag an edge or corner to resize it: long
+/// lines wrap to the width, and it scrolls when it is too short.
 /// </summary>
 public sealed class Widget : ThemedWindow
 {
@@ -21,9 +21,8 @@ public sealed class Widget : ThemedWindow
     public static readonly Vector4 Grey = MammetTheme.Muted;
 
     private const ImGuiWindowFlags BaseFlags =
-        ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.AlwaysAutoResize |
-        ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoCollapse |
-        ImGuiWindowFlags.NoDocking;
+        ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav |
+        ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoDocking;
 
     private readonly Plugin plugin;
     private readonly MainWindow mainWindow;
@@ -49,6 +48,7 @@ public sealed class Widget : ThemedWindow
         DisableWindowSounds = true;
         Position = new Vector2(80, 420);
         PositionCondition = ImGuiCond.FirstUseEver;
+        SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(250, 80), MaximumSize = new Vector2(2000, 2000) };
     }
 
     public override bool DrawConditions()
@@ -74,7 +74,10 @@ public sealed class Widget : ThemedWindow
         base.PreDraw();
         Flags = BaseFlags;
         if (plugin.Config.WidgetLocked)
-            Flags |= ImGuiWindowFlags.NoMove;
+            Flags |= ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoResize;
+        // Only once: after that the game remembers the size it is dragged to.
+        Size = plugin.Config.WidgetSized ? null : new Vector2(400, plugin.Config.WidgetShowBatch ? 360 : 150);
+        SizeCondition = ImGuiCond.Always;
         BgAlpha = plugin.Config.WidgetOpacity;
     }
 
@@ -107,6 +110,18 @@ public sealed class Widget : ThemedWindow
     }
 
     public override void Draw()
+    {
+        if (!plugin.Config.WidgetSized)
+        {
+            plugin.Config.WidgetSized = true;
+            plugin.Config.Save();
+        }
+        ImGui.PushTextWrapPos(0);  // wrap at the window's edge
+        DrawContents();
+        ImGui.PopTextWrapPos();
+    }
+
+    private void DrawContents()
     {
         if (lines == null || linesFor != plugin.State.ReadUtc)
         {
@@ -154,7 +169,7 @@ public sealed class Widget : ThemedWindow
         }
 
         if (t.ProgressText.Length > 0)
-            ImGui.ProgressBar(t.Progress, new Vector2(220 * ImGuiHelpers.GlobalScale, 0), t.ProgressText);
+            ImGui.ProgressBar(t.Progress, new Vector2(-1, 0), t.ProgressText);
         ImGui.TextColored(Grey, t.Left);
         if (t.Finished.Length > 0)
             ImGui.TextColored(Green, t.Finished);

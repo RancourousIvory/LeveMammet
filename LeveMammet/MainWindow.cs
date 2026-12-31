@@ -1191,7 +1191,7 @@ public sealed class MainWindow : ThemedWindow
 
         ImGui.TextUnformatted("Widget");
         changed |= ImGui.Checkbox("Show the widget", ref c.ShowWidget);
-        changed |= ImGui.Checkbox("Lock position", ref c.WidgetLocked);
+        changed |= ImGui.Checkbox("Lock position and size", ref c.WidgetLocked);
         var opacity = c.WidgetOpacity;
         if (ImGui.SliderFloat("Background opacity", ref opacity, 0f, 1f))
         {

@@ -31,6 +31,11 @@ public sealed class BatchView(Plugin plugin, bool detailed, bool bagOnly = false
         public string Net { get; init; } = "";
         public bool Loss { get; init; }
 
+        /// <summary>The title as it fits <see cref="ShownWidth"/>, and the width of what follows it (widget only).</summary>
+        public string Shown { get; set; } = "";
+        public float ShownWidth { get; set; } = -1;
+        public float ItemWidth { get; set; }
+
         /// <summary>Built the first time the row is hovered.</summary>
         public string? Tooltip { get; set; }
     }
@@ -82,8 +87,14 @@ public sealed class BatchView(Plugin plugin, bool detailed, bool bagOnly = false
                 ImGui.Indent(10 * scale);
                 ImGui.TextColored(r.Row.State == RowState.InJournal ? Widget.Amber : Widget.Grey, "●");
                 ImGui.SameLine();
-                ImGui.TextUnformatted(r.Title);
-                ImGui.SameLine(detailed ? 360 * scale : 280 * scale);
+                ImGui.PushTextWrapPos(-1);  // a row stays on one line
+                if (detailed)
+                {
+                    ImGui.TextUnformatted(r.Title);
+                    ImGui.SameLine(360 * scale);
+                }
+                else
+                    DrawFittedTitle(r, 280 * scale);
                 DrawItem(r);
                 if (r.Gross.Length > 0)
                 {
@@ -92,6 +103,7 @@ public sealed class BatchView(Plugin plugin, bool detailed, bool bagOnly = false
                     ImGui.SameLine(650 * scale);
                     ImGui.TextColored(r.Loss ? Widget.Red : Widget.Green, r.Net);
                 }
+                ImGui.PopTextWrapPos();
                 ImGui.Unindent(10 * scale);
                 DrawRowTooltip(r);
                 ImGui.PopID();
@@ -103,8 +115,10 @@ public sealed class BatchView(Plugin plugin, bool detailed, bool bagOnly = false
         if (shopping.Count > 0 && showShopping)
         {
             ImGui.Spacing();
+            ImGui.PushTextWrapPos(0);
             foreach (var l in shopping)
                 DrawLine(l);
+            ImGui.PopTextWrapPos();
         }
         if (builtSteps is { Count: > 0 } && showShopping)
             DrawIngredients();
@@ -114,6 +128,45 @@ public sealed class BatchView(Plugin plugin, bool detailed, bool bagOnly = false
             ImGui.Spacing();
             ImGui.TextColored(Widget.Grey, footer);
         }
+    }
+
+    /// <summary>
+    /// The widget's title column: up to <paramref name="column"/> wide, less when the widget is narrower, so the item
+    /// and count stay in view. A title that doesn't fit is cut short with "…"; the tooltip has all of it.
+    /// </summary>
+    private static void DrawFittedTitle(RowText r, float column)
+    {
+        var start = ImGui.GetCursorPosX();
+        var gap = ImGui.GetStyle().ItemSpacing.X;
+        var right = start + ImGui.GetContentRegionAvail().X;
+        if (r.ShownWidth < 0)
+            r.ItemWidth = new[] { r.Times, r.Item, r.Count }.Where(t => t.Length > 0).Sum(t => ImGui.CalcTextSize(t).X + gap);
+        column = Math.Max(Math.Min(column, right - r.ItemWidth), start + gap);
+        var room = column - gap - start;
+        if (r.ShownWidth != room)
+        {
+            r.ShownWidth = room;
+            r.Shown = Fit(r.Title, room, t => ImGui.CalcTextSize(t).X);
+        }
+        ImGui.TextUnformatted(r.Shown);
+        ImGui.SameLine(column);
+    }
+
+    /// <summary>The longest start of <paramref name="text"/> that fits, ending in "…" when something was cut.</summary>
+    private static string Fit(string text, float room, Func<string, float> width)
+    {
+        if (width(text) <= room)
+            return text;
+        int lo = 0, hi = text.Length - 1;
+        while (lo < hi)
+        {
+            var mid = (lo + hi + 1) / 2;
+            if (width(text[..mid].TrimEnd() + "…") <= room)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+        return text[..lo].TrimEnd() + "…";
     }
 
     /// <summary>"HQ ×3  1/3", "craft it", "×6 repeats", or nothing for leves without an item.</summary>
@@ -150,6 +203,7 @@ public sealed class BatchView(Plugin plugin, bool detailed, bool bagOnly = false
     /// </summary>
     private void DrawIngredients()
     {
+        ImGui.PushTextWrapPos(0);
         ImGui.TextColored(Widget.Grey, "For crafting:");
         ImGui.Indent(10 * ImGuiHelpers.GlobalScale);
         foreach (var l in ingredients)
@@ -167,6 +221,7 @@ public sealed class BatchView(Plugin plugin, bool detailed, bool bagOnly = false
                 ImGui.SetTooltip(heldTooltip);
         }
         ImGui.Unindent(10 * ImGuiHelpers.GlobalScale);
+        ImGui.PopTextWrapPos();
     }
 
     // ---------------------------------------------------------------- text

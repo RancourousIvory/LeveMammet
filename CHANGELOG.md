@@ -2,6 +2,14 @@
 
 What changed in each version, newest first.
 
+## 0.1.0.9
+
+- The widget can be resized: drag an edge or corner. It keeps the size you choose.
+- Long lines, such as "Craft first", now wrap to the widget's width instead of stretching it. Long leve names are cut short; hover for the full name.
+- If the widget is too short for everything, it scrolls.
+- The widget starts at a smaller size after this update. "Lock position" in Settings is now "Lock position and size".
+- "Craft first" and the buy list also wrap on the Today tab.
+
 ## 0.1.0.8
 
 - Use these items first (Materials tab): an item only moves leves up while you have it in stock, counting your bags, saddlebag and retainers. An item you have none of no longer puts its leves first.

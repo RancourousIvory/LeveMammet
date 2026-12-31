@@ -12,6 +12,12 @@ public class Configuration : IPluginConfiguration
     // Widget (small borderless window, like Island Mammet's reminder).
     public bool ShowWidget = true;
     public bool WidgetLocked = false;
+
+    /// <summary>
+    /// The widget has had its starting size once. Until v0.1.0.9 it stretched to fit its text, and that size was
+    /// remembered, so it has to be replaced once; after that the size is whatever the player drags it to.
+    /// </summary>
+    public bool WidgetSized = false;
     public float WidgetOpacity { get; set; } = 0.6f;
     public bool HideInDuty = true;
     public bool HideInCombat = true;

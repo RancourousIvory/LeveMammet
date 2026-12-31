@@ -19,7 +19,7 @@ Everything in game is read-only: it reads QuestManager, PlayerState and inventor
 - Hover the phase line for its achievements and a hint; click it to open Leve Mammet. **×** hides the widget until the next allowances arrive.
 - **Today's leves** (see below), grouped by levemete, with a flag button per levemete and a buy list. Both can be turned off in Settings.
 - `✓ 3 finished since the last allowances` once you start turning leves in.
-- Hides in duties, combat and cutscenes (each configurable). Drag it, then tick **Lock position**.
+- Hides in duties, combat and cutscenes (each configurable). Drag it where you want it, drag an edge or corner to resize it, then tick **Lock position and size**. Long lines wrap to the width you choose, and it scrolls when it is too short for everything.
 - Server info bar: `Leves 14 · P3 41/125`. Click it to open Leve Mammet.
 
 **`/leve` window:**
